@@ -66,6 +66,9 @@ pub(super) struct Wire {
     pub(super) limit: Duration,
 }
 impl Wire {
+    pub(super) fn remote_ip(&self) -> std::net::IpAddr {
+        self.conn.remote_address().ip()
+    }
     pub(super) fn binding(&self) -> Result<[u8; 32]> {
         let mut key = [0; 32];
         self.conn

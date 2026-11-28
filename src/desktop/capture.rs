@@ -1,0 +1,182 @@
+//! Install desktop hooks only while routing an explicitly approved session.
+use super::*;
+use anyhow::ensure;
+
+pub(super) fn released() -> bool {
+    unsafe {
+        [
+            VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON,
+            0x31, 0x32, 0x33, 0x34,
+        ]
+        .iter()
+        .all(|v| GetAsyncKeyState(*v as i32) >= 0)
+    }
+}
+pub(super) struct Hooks {
+    keyboard: HHOOK,
+    mouse: HHOOK,
+    origin: POINT,
+    anchor: POINT,
+    modifiers: u8,
+}
+impl Hooks {
+    pub(super) fn install(mode: Mode) -> Result<Self> {
+        unsafe {
+            let mut h = Self {
+                keyboard: null_mut(),
+                mouse: null_mut(),
+                origin: zeroed(),
+                anchor: zeroed(),
+                modifiers: 0,
+            };
+            let module = GetModuleHandleW(null());
+            h.keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
+            ensure!(!h.keyboard.is_null(), "Keyboard routing unavailable");
+            if mode.mouse() {
+                ensure!(
+                    GetPhysicalCursorPos(&mut h.origin) != 0,
+                    "Pointer unavailable"
+                );
+                h.anchor = POINT {
+                    x: GetSystemMetrics(SM_CXSCREEN) / 2,
+                    y: GetSystemMetrics(SM_CYSCREEN) / 2,
+                };
+                ensure!(
+                    SetCursorPos(h.anchor.x, h.anchor.y) != 0,
+                    "Pointer unavailable"
+                );
+                // Low-level mouse events use physical screen coordinates, even for a DPI-virtualized window.
+                if GetPhysicalCursorPos(&mut h.anchor) == 0 {
+                    SetPhysicalCursorPos(h.origin.x, h.origin.y);
+                    bail!("Pointer unavailable");
+                }
+                h.mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0);
+                if h.mouse.is_null() {
+                    SetPhysicalCursorPos(h.origin.x, h.origin.y);
+                    bail!("Mouse routing unavailable");
+                }
+            }
+            Ok(h)
+        }
+    }
+}
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.keyboard.is_null() {
+                UnhookWindowsHookEx(self.keyboard);
+            }
+            if !self.mouse.is_null() {
+                UnhookWindowsHookEx(self.mouse);
+                SetPhysicalCursorPos(self.origin.x, self.origin.y);
+            }
+        }
+    }
+}
+unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if n == HC_ACTION as i32 {
+            let k = &*(l as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo == INPUT_TAG {
+                return CallNextHookEx(null_mut(), n, w, l);
+            }
+            let handled = APP.with(|cell| {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return false;
+                };
+                let Some(a) = app.as_mut() else {
+                    return false;
+                };
+                let Some(h) = a.hooks.as_mut() else {
+                    return false;
+                };
+                let down = k.flags & LLKHF_UP == 0;
+                if k.vkCode == VK_F12 as u32 {
+                    if down {
+                        a.local();
+                    }
+                    return true;
+                }
+                if !a.slots[a.selected].as_ref().is_some_and(|d| d.mode.keys()) {
+                    return false;
+                }
+                let bit = match k.vkCode as u16 {
+                    VK_LCONTROL => 1,
+                    VK_RCONTROL => 2,
+                    VK_LMENU => 4,
+                    VK_RMENU => 8,
+                    _ => 0,
+                };
+                if down {
+                    h.modifiers |= bit;
+                } else {
+                    h.modifiers &= !bit;
+                }
+                if down
+                    && h.modifiers & 3 != 0
+                    && h.modifiers & 12 != 0
+                    && (0x31..=0x34).contains(&k.vkCode)
+                {
+                    a.switch((k.vkCode - 0x31) as usize);
+                    return true;
+                }
+                if (1..=127).contains(&k.scanCode) {
+                    a.emit(Input::Key(
+                        k.scanCode as u16
+                            | if k.flags & LLKHF_EXTENDED != 0 {
+                                256
+                            } else {
+                                0
+                            },
+                        down,
+                    ));
+                }
+                true
+            });
+            if handled {
+                return 1;
+            }
+        }
+        CallNextHookEx(null_mut(), n, w, l)
+    }
+}
+unsafe extern "system" fn mouse(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if n == HC_ACTION as i32 {
+            let m = &*(l as *const MSLLHOOKSTRUCT);
+            if m.dwExtraInfo == INPUT_TAG {
+                return CallNextHookEx(null_mut(), n, w, l);
+            }
+            let handled = APP.with(|cell| {
+                let Ok(app) = cell.try_borrow() else {
+                    return false;
+                };
+                let Some(a) = app.as_ref() else {
+                    return false;
+                };
+                let Some(h) = a.hooks.as_ref() else {
+                    return false;
+                };
+                let event = match w as u32 {
+                    WM_MOUSEMOVE => Input::Move(
+                        (m.pt.x - h.anchor.x).clamp(-32768, 32767) as i16,
+                        (m.pt.y - h.anchor.y).clamp(-32768, 32767) as i16,
+                    ),
+                    WM_LBUTTONDOWN | WM_LBUTTONUP => Input::Button(0, w as u32 == WM_LBUTTONDOWN),
+                    WM_RBUTTONDOWN | WM_RBUTTONUP => Input::Button(1, w as u32 == WM_RBUTTONDOWN),
+                    WM_MBUTTONDOWN | WM_MBUTTONUP => Input::Button(2, w as u32 == WM_MBUTTONDOWN),
+                    WM_MOUSEWHEEL => Input::Wheel((m.mouseData >> 16) as i16),
+                    _ => return false,
+                };
+                if event != Input::Move(0, 0) {
+                    a.emit(event);
+                }
+                true
+            });
+            if handled {
+                return 1;
+            }
+        }
+        CallNextHookEx(null_mut(), n, w, l)
+    }
+}

@@ -452,8 +452,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tidedesk-keyboard-share"
-version = "0.2.1"
+name = "tidedesk-input-share"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "if-addrs",
@@ -462,6 +462,16 @@ dependencies = [
  "ring",
  "rustls",
  "tokio",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "tidedesk-keyboard-share"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "if-addrs",
+ "tidedesk-input-share",
  "windows-sys 0.59.0",
 ]
 

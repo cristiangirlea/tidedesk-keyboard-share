@@ -1,4 +1,11 @@
+//! LAN discovery and encrypted keyboard/mouse sharing for applications with their own UI.
+//! Run blocking operations on worker threads. Display each [Notice::Compare] on its
+//! respective computer and submit the user's decision through its response channel.
+//! A host supplies [Input] events. A connecting peer supplies an [Output] implementation.
+//! Setting [Cancel] ends an operation. Each new connection requires fresh approval.
 mod quic;
+#[cfg(windows)]
+pub mod windows;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use if_addrs::IfAddr;
 use ring::{
@@ -21,10 +28,10 @@ use std::{
 };
 
 const PORT: u16 = 48371;
-const MAGIC: &[u8] = b"TKS3";
+const MAGIC: &[u8] = b"TKS4";
 const IO: Duration = Duration::from_secs(4);
 const WAIT: Duration = Duration::from_secs(120);
-const ALPN: &[u8] = b"tidedesk-input/3";
+const ALPN: &[u8] = b"tidedesk-input/4";
 pub type Cancel = Arc<AtomicBool>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -54,6 +61,8 @@ pub enum Notice {
     Found(Peer),
     Compare(String, Mode, Sender<bool>),
     Live(Mode),
+    Remote(String),
+    Latency(u128, u128),
     Status(String),
     End(String),
 }
@@ -62,7 +71,7 @@ pub enum Input {
     Idle,
     Release,
     Key(u16, bool),
-    Move(u16, u16),
+    Move(i16, i16),
     Button(u8, bool),
     Wheel(i16),
 }
@@ -72,7 +81,7 @@ impl Input {
             Self::Idle => (0, 0, 0),
             Self::Release => (1, 0, 0),
             Self::Key(k, d) => (2, k, d as u16),
-            Self::Move(x, y) => (3, x, y),
+            Self::Move(x, y) => (3, x as u16, y as u16),
             Self::Button(b, d) => (4, b as u16, d as u16),
             Self::Wheel(d) => (5, d as u16, 0),
         };
@@ -89,7 +98,7 @@ impl Input {
             2 if mode.keys() && b <= 1 && (1..=0x7f).contains(&(a & 255)) && (a >> 8) <= 1 => {
                 Self::Key(a, b == 1)
             }
-            3 if mode.mouse() => Self::Move(a, b),
+            3 if mode.mouse() => Self::Move(a as i16, b as i16),
             4 if mode.mouse() && a < 3 && b <= 1 => Self::Button(a as u8, b == 1),
             5 if mode.mouse() && b == 0 => Self::Wheel(a as i16),
             _ => bail!("Unexpected input for approved devices"),
@@ -106,19 +115,53 @@ fn check(cancel: &Cancel) -> Result<()> {
 fn private(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
-fn routes() -> Result<Vec<(Ipv4Addr, Ipv4Addr)>> {
-    let mut res = Vec::new();
+#[cfg(windows)]
+fn lan_neighbors() -> Vec<Ipv4Addr> {
+    use windows_sys::Win32::{
+        NetworkManagement::IpHelper::{FreeMibTable, GetIpNetTable2},
+        Networking::WinSock::{AF_INET, NlnsProbe, NlnsReachable},
+    };
+    let mut table = std::ptr::null_mut();
+    unsafe {
+        if GetIpNetTable2(AF_INET, &mut table) != 0 || table.is_null() {
+            return Vec::new();
+        }
+        // Windows allocates NumEntries rows following the header.
+        let rows =
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let ips = rows
+            .iter()
+            .filter(|r| (NlnsProbe..=NlnsReachable).contains(&r.State))
+            .map(|r| Ipv4Addr::from(r.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()))
+            .filter(|ip| private(*ip) && !ip.is_loopback())
+            .take(64)
+            .collect();
+        FreeMibTable(table.cast());
+        ips
+    }
+}
+fn discovery_targets() -> Result<BTreeSet<Ipv4Addr>> {
+    let mut targets = BTreeSet::new();
+    #[cfg(windows)]
+    let neighbors = lan_neighbors();
     for nic in if_addrs::get_if_addrs()? {
         if let IfAddr::V4(a) = nic.addr
             && private(a.ip)
             && !a.ip.is_loopback()
             && let Some(b) = a.broadcast
         {
-            res.push((a.ip, b));
+            targets.insert(b);
+            #[cfg(windows)]
+            targets.extend(
+                neighbors
+                    .iter()
+                    .copied()
+                    .filter(|ip| (u32::from(*ip) ^ u32::from(a.ip)) & u32::from(a.netmask) == 0),
+            );
         }
     }
-    ensure!(!res.is_empty(), "Connect to Wi-Fi or Ethernet first");
-    Ok(res)
+    ensure!(!targets.is_empty(), "Connect to Wi-Fi or Ethernet first");
+    Ok(targets)
 }
 fn advert(port: u16, cert: &[u8], name: &str) -> Vec<u8> {
     let name: String = name
@@ -162,9 +205,9 @@ pub fn search(tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     sock.set_broadcast(true)?;
     sock.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let routes = routes()?;
+    let targets = discovery_targets()?;
     let mut probe = [0u8; 512];
-    probe[..4].copy_from_slice(b"TKQ3");
+    probe[..4].copy_from_slice(b"TKQ4");
     let mut next = Instant::now();
     let mut until = Instant::now() + Duration::from_secs(9);
     let mut seen = BTreeSet::new();
@@ -172,8 +215,8 @@ pub fn search(tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
     while Instant::now() < until {
         check(cancel)?;
         if Instant::now() >= next {
-            for (_, broadcast) in &routes {
-                let _ = sock.send_to(&probe, (*broadcast, PORT));
+            for destination in &targets {
+                let _ = sock.send_to(&probe, (*destination, PORT));
             }
             next = Instant::now() + Duration::from_millis(500);
         }
@@ -193,7 +236,7 @@ pub fn search(tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
     }
     ensure!(
         !seen.is_empty(),
-        "No computers found. On the other PC choose Make visible. Use the same LAN and allow the app on your private network."
+        "No computers found. On the other PC choose Host a device. Use the same LAN and allow the app on your private network."
     );
     Ok(())
 }
@@ -340,13 +383,21 @@ fn receive_stream(
 }
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
-fn server(
+fn receive(
     mut s: quic::Wire,
+    mode: Mode,
     tx: &Sender<Notice>,
     cancel: &Cancel,
     out: &mut impl Output,
 ) -> Result<()> {
-    let mode = Mode(read::<1>(&mut s)?[0]);
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+    let name: Vec<u8> = name
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        .take(63)
+        .collect();
+    send(&mut s, &[mode.0, name.len() as u8])?;
+    send(&mut s, &name)?;
     ensure!((1..=3).contains(&mode.0), "Unknown device choice");
     let binding = s.binding()?;
     let code = compare(&mut s, &binding, false, mode)?;
@@ -356,13 +407,20 @@ fn server(
     tx.send(Notice::Live(mode))?;
     receive_stream(&mut s, mode, cancel, out)
 }
-pub fn visible(tx: &Sender<Notice>, cancel: &Cancel, out: &mut impl Output) -> Result<()> {
-    let (ep, cert) = quic::listener((Ipv4Addr::UNSPECIFIED, PORT + 1).into())?;
+pub fn host(
+    slot: usize,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    events: Receiver<Input>,
+) -> Result<()> {
+    ensure!(slot < 4, "Device slot must be in the range 0..4");
+    let port = PORT + 1 + slot as u16;
+    let (ep, cert) = quic::listener((Ipv4Addr::UNSPECIFIED, port).into())?;
     let discovery =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).context("Discovery port in use")?;
     discovery.set_read_timeout(Some(Duration::from_millis(200)))?;
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Keyboard Share".into());
-    let msg = advert(PORT + 1, &cert, &name);
+    let msg = advert(port, &cert, &name);
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     let worker = thread::spawn(move || {
@@ -370,7 +428,7 @@ pub fn visible(tx: &Sender<Notice>, cancel: &Cancel, out: &mut impl Output) -> R
         while !flag.load(Ordering::Acquire) {
             if let Ok((512, SocketAddr::V4(a))) = discovery.recv_from(&mut buf)
                 && private(*a.ip())
-                && &buf[..4] == b"TKQ3"
+                && &buf[..4] == b"TKQ4"
                 && msg.len() <= 512
             {
                 let _ = discovery.send_to(&msg, a);
@@ -379,11 +437,11 @@ pub fn visible(tx: &Sender<Notice>, cancel: &Cancel, out: &mut impl Output) -> R
     });
     let result = (|| {
         tx.send(Notice::Status(
-            "Visible for two minutes. Search from the other PC.".into(),
+            "Visible for two minutes. On the laptop choose Search hosts.".into(),
         ))?;
         let wire = quic::accept(ep, cancel)?;
         done.store(true, Ordering::Release);
-        server(wire, tx, cancel, out)
+        send_inputs(wire, tx, cancel, events)
     })();
     done.store(true, Ordering::Release);
     let _ = worker.join();
@@ -394,16 +452,39 @@ pub fn connect(
     mode: Mode,
     tx: &Sender<Notice>,
     cancel: &Cancel,
+    out: &mut impl Output,
+) -> Result<()> {
+    receive(quic::dial(p, cancel)?, mode, tx, cancel, out)
+}
+fn send_inputs(
+    mut s: quic::Wire,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
     events: Receiver<Input>,
 ) -> Result<()> {
-    let mut s = quic::dial(p, cancel)?;
-    send(&mut s, &[mode.0])?;
+    let mode = Mode(read::<1>(&mut s)?[0]);
+    ensure!((1..=3).contains(&mode.0), "Unknown device choice");
+    let len = read::<1>(&mut s)?[0] as usize;
+    ensure!(len <= 63, "Invalid computer name");
+    let mut name = vec![0; len];
+    s.read_exact(&mut name)?;
+    ensure!(
+        name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-'),
+        "Invalid computer name"
+    );
+    tx.send(Notice::Remote(format!(
+        "{} ({})",
+        String::from_utf8(name)?,
+        s.remote_ip()
+    )))?;
     let binding = s.binding()?;
     let code = compare(&mut s, &binding, true, mode)?;
     s.limit = Duration::from_secs(65);
     approve(&mut s, tx, cancel, code, mode)?;
     s.limit = IO;
     tx.send(Notice::Live(mode))?;
+    let mut latency = Vec::with_capacity(32);
+    let mut last_report = Instant::now();
     loop {
         check(cancel)?;
         let event = match events.recv_timeout(Duration::from_millis(350)) {
@@ -411,8 +492,36 @@ pub fn connect(
             Err(mpsc::RecvTimeoutError::Timeout) => Input::Idle,
             Err(_) => break,
         };
-        send(&mut s, &event.encode())?;
-        ensure!(read::<1>(&mut s)? == [1], "Receiver disconnected");
+        // Send queued events together. Waiting for one round trip per movement
+        // can otherwise fill the host queue on a high-polling-rate mouse.
+        const BATCH: usize = 32;
+        let mut bytes = [0u8; BATCH * 5];
+        bytes[..5].copy_from_slice(&event.encode());
+        let mut count = 1;
+        while count < BATCH {
+            let Ok(next) = events.try_recv() else {
+                break;
+            };
+            bytes[count * 5..(count + 1) * 5].copy_from_slice(&next.encode());
+            count += 1;
+        }
+        let started = Instant::now();
+        send(&mut s, &bytes[..count * 5])?;
+        let mut acknowledgements = [0; BATCH];
+        s.read_exact(&mut acknowledgements[..count])?;
+        ensure!(
+            acknowledgements[..count].iter().all(|a| *a == 1),
+            "Receiver disconnected"
+        );
+        latency.push(started.elapsed().as_micros());
+        if latency.len() == 32 {
+            if last_report.elapsed() >= Duration::from_secs(1) {
+                latency.sort_unstable();
+                tx.send(Notice::Latency(latency[15], latency[30]))?;
+                last_report = Instant::now();
+            }
+            latency.clear();
+        }
     }
     Ok(())
 }

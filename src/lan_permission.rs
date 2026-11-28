@@ -40,7 +40,7 @@ pub fn request(window: HWND) -> Result<()> {
     );
     let subnet = Ipv4Addr::from(u32::from(addr.ip) & mask);
     let message = format!(
-        "Allow Keyboard Share to receive UDP on ports 48371 and 48372 at {} from {subnet}/{prefix}?\n\nWindows will ask for administrator permission. The rule applies on this subnet, including when Windows labels it Public. It remains until removed in Windows Defender Firewall.",
+        "Allow Keyboard Share to receive UDP on ports 48371 through 48375 at {} from {subnet}/{prefix}?\n\nWindows will ask for administrator permission. The rule applies on this subnet, including when Windows labels it Public. It remains until removed in Windows Defender Firewall.",
         addr.ip
     );
     if unsafe {
@@ -63,7 +63,7 @@ pub fn request(window: HWND) -> Result<()> {
     let netsh = PathBuf::from(String::from_utf16(&dir[..n])?).join("netsh.exe");
     let path = std::env::current_exe()?;
     let args = format!(
-        "advfirewall firewall add rule name=\"TideDesk Keyboard Share LAN {subnet}/{prefix}\" dir=in action=allow protocol=UDP localport=48371-48372 localip={} remoteip={subnet}/{prefix} profile=any program=\"{}\"",
+        "advfirewall firewall add rule name=\"TideDesk Keyboard Share LAN {subnet}/{prefix}\" dir=in action=allow protocol=UDP localport=48371-48375 localip={} remoteip={subnet}/{prefix} profile=any program=\"{}\"",
         addr.ip,
         path.display()
     );

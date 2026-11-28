@@ -1,8 +1,7 @@
-use crate::network::{self, Cancel, Input, Mode, Notice, Output, Peer};
 use anyhow::{Result, bail};
 use std::{
     cell::RefCell,
-    mem::{size_of, zeroed},
+    mem::zeroed,
     ptr::{null, null_mut},
     sync::{
         Arc,
@@ -11,6 +10,10 @@ use std::{
     },
     thread,
 };
+use tidedesk_input_share::{
+    self as network, Cancel, Input, Mode, Notice, Peer,
+    windows::{INPUT_TAG, WindowsOutput},
+};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -18,61 +21,14 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-struct WindowsOutput;
-impl Output for WindowsOutput {
-    fn apply(&mut self, event: Input) -> Result<()> {
-        unsafe {
-            let mut input: INPUT = zeroed();
-            match event {
-                Input::Key(scan, down) => {
-                    input.r#type = INPUT_KEYBOARD;
-                    input.Anonymous.ki = KEYBDINPUT {
-                        wScan: scan & 255,
-                        dwFlags: KEYEVENTF_SCANCODE
-                            | if scan > 255 { KEYEVENTF_EXTENDEDKEY } else { 0 }
-                            | if down { 0 } else { KEYEVENTF_KEYUP },
-                        ..zeroed()
-                    };
-                }
-                Input::Move(x, y) => {
-                    input.r#type = INPUT_MOUSE;
-                    input.Anonymous.mi = MOUSEINPUT {
-                        dx: x as i32,
-                        dy: y as i32,
-                        dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        ..zeroed()
-                    };
-                }
-                Input::Button(b, down) => {
-                    input.r#type = INPUT_MOUSE;
-                    input.Anonymous.mi.dwFlags = match (b, down) {
-                        (0, true) => MOUSEEVENTF_LEFTDOWN,
-                        (0, false) => MOUSEEVENTF_LEFTUP,
-                        (1, true) => MOUSEEVENTF_RIGHTDOWN,
-                        (1, false) => MOUSEEVENTF_RIGHTUP,
-                        (2, true) => MOUSEEVENTF_MIDDLEDOWN,
-                        (2, false) => MOUSEEVENTF_MIDDLEUP,
-                        _ => bail!("Unknown mouse button"),
-                    };
-                }
-                Input::Wheel(v) => {
-                    input.r#type = INPUT_MOUSE;
-                    input.Anonymous.mi = MOUSEINPUT {
-                        dwFlags: MOUSEEVENTF_WHEEL,
-                        mouseData: v as i32 as u32,
-                        ..zeroed()
-                    };
-                }
-                _ => return Ok(()),
-            }
-            if SendInput(1, &input, size_of::<INPUT>() as i32) != 1 {
-                bail!(
-                    "Windows could not deliver input. Choose a regular desktop app on the receiver."
-                )
-            }
-            Ok(())
-        }
-    }
+mod capture;
+struct Device {
+    input: mpsc::SyncSender<Input>,
+    updates: mpsc::Receiver<Notice>,
+    cancel: Cancel,
+    mode: Mode,
+    name: String,
+    latency: String,
 }
 struct App {
     hwnd: HWND,
@@ -85,7 +41,12 @@ struct App {
     live: bool,
     active: bool,
     closing: bool,
-    mouse_buttons: u8,
+    slots: [Option<Device>; 4],
+    joining: Option<usize>,
+    remote: String,
+    selected: usize,
+    pending: Option<usize>,
+    hooks: Option<capture::Hooks>,
     font: HFONT,
     heading: HFONT,
     background: HBRUSH,
@@ -107,7 +68,10 @@ const STATUS: i32 = 110;
 const CODE: i32 = 111;
 const PAD: i32 = 112;
 const LAN: i32 = 113;
-const WHITE: u32 = 0x00ffffff;
+// Native COLORREF equivalents of TideDesk UI's BG, TEXT and ACCENT.
+const BACKGROUND: u32 = 0x0022150d;
+const TEXT: u32 = 0x00f6ede6;
+const ACCENT: u32 = 0x00b0c333;
 #[allow(clippy::too_many_arguments)] // Mirrors the Win32 control placement and styles.
 unsafe fn control(
     w: HWND,
@@ -179,7 +143,7 @@ impl App {
                 hwnd,
                 STATUS,
                 "STATIC",
-                "Choose a computer or make this PC visible.",
+                "Host on the PC with the keyboard. Search hosts on the laptop.",
                 22,
                 58,
                 493,
@@ -191,7 +155,7 @@ impl App {
                 hwnd,
                 FIND,
                 "BUTTON",
-                "Search nearby",
+                "Search hosts",
                 22,
                 113,
                 165,
@@ -203,7 +167,7 @@ impl App {
                 hwnd,
                 VISIBLE,
                 "BUTTON",
-                "Make this PC visible",
+                "Host a device",
                 197,
                 113,
                 200,
@@ -304,15 +268,15 @@ impl App {
                 hwnd,
                 PAD,
                 "STATIC",
-                "Mouse area   •   F12 returns control",
+                "Connected devices and their shortcuts appear here.",
                 22,
                 393,
                 485,
                 134,
-                1 | WS_BORDER,
+                0,
                 font,
             );
-            EnableWindow(pad, 0);
+            let _ = pad;
             let s = Self {
                 hwnd,
                 peers: vec![],
@@ -324,10 +288,15 @@ impl App {
                 live: false,
                 active: false,
                 closing: false,
-                mouse_buttons: 0,
+                slots: Default::default(),
+                joining: None,
+                remote: String::new(),
+                selected: 0,
+                pending: None,
+                hooks: None,
                 font,
                 heading,
-                background: CreateSolidBrush(WHITE),
+                background: CreateSolidBrush(BACKGROUND),
             };
             s.refresh();
             s
@@ -350,8 +319,10 @@ impl App {
         }
         self.enabled(PAIR, !busy && !self.peers.is_empty());
         self.enabled(CONFIRM, self.choice.is_some());
-        self.enabled(STOP, busy);
-        self.enabled(ROUTE, self.live && self.events.is_some());
+        self.enabled(FIND, !busy && self.slots.iter().all(Option::is_none));
+        self.enabled(VISIBLE, !busy && self.slots.iter().any(Option::is_none));
+        self.enabled(STOP, busy || self.slots.iter().any(Option::is_some));
+        self.enabled(ROUTE, self.slots[self.selected].is_some());
         self.text(
             ROUTE,
             if self.active {
@@ -363,20 +334,100 @@ impl App {
     }
     fn local(&mut self) {
         if self.active {
-            self.active = false;
+            self.hooks.take();
             self.emit(Input::Release);
-            self.mouse_buttons = 0;
-            unsafe {
-                ReleaseCapture();
-            }
+            self.active = false;
             self.text(STATUS, "Connected. Input is local.");
             self.refresh();
         }
     }
     fn emit(&self, e: Input) {
-        if let Some(q) = &self.events {
-            network::enqueue(q, &self.cancel, e);
+        if let Some(device) = &self.slots[self.selected] {
+            network::enqueue(&device.input, &device.cancel, e);
         }
+    }
+    fn switch(&mut self, slot: usize) {
+        if self.slots[slot].is_none() {
+            return;
+        }
+        let toggling_off = self.active && self.selected == slot;
+        self.local();
+        self.pending = if toggling_off { None } else { Some(slot) };
+    }
+    fn poll_devices(&mut self) {
+        for i in 0..self.slots.len() {
+            let msg = self.slots[i]
+                .as_ref()
+                .and_then(|d| d.updates.try_recv().ok());
+            if let Some(Notice::Latency(median, p95)) = msg {
+                if let Some(d) = self.slots[i].as_mut() {
+                    d.latency = format!(
+                        "  {:.1}/{:.1} ms",
+                        median as f64 / 1000.,
+                        p95 as f64 / 1000.
+                    );
+                }
+                self.show_slots();
+            }
+            if let Some(Notice::End(reason)) = msg {
+                if self.selected == i {
+                    self.local();
+                }
+                if self.pending == Some(i) {
+                    self.pending = None;
+                }
+                self.slots[i] = None;
+                if self.slots[self.selected].is_none() {
+                    self.selected = self.slots.iter().position(Option::is_some).unwrap_or(0);
+                }
+                unsafe {
+                    UnregisterHotKey(self.hwnd, i as i32 + 1);
+                }
+                self.text(STATUS, &reason);
+                self.show_slots();
+                self.refresh();
+            }
+        }
+        if let Some(i) = self.pending
+            && capture::released()
+        {
+            self.pending = None;
+            let Some(d) = &self.slots[i] else {
+                return;
+            };
+            self.selected = i;
+            match capture::Hooks::install(d.mode) {
+                Ok(h) => {
+                    self.hooks = Some(h);
+                    self.active = true;
+                    self.text(
+                        STATUS,
+                        &format!(
+                            "Sharing {} with {}. F12 returns here.",
+                            d.mode.label(),
+                            d.name
+                        ),
+                    );
+                }
+                Err(e) => self.text(STATUS, &e.to_string()),
+            }
+            self.refresh();
+        }
+    }
+    fn show_slots(&self) {
+        let mut lines = vec!["Press a shortcut again to return here, or press F12.".to_owned()];
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Some(d) = slot {
+                lines.push(format!(
+                    "Ctrl+Alt+{}    {}    {}{}",
+                    i + 1,
+                    d.name,
+                    d.mode.label(),
+                    d.latency
+                ));
+            }
+        }
+        self.text(PAD, &lines.join("\r\n"));
     }
     fn begin(
         &mut self,
@@ -401,6 +452,7 @@ impl App {
         self.refresh();
     }
     fn poll(&mut self) {
+        self.poll_devices();
         while let Some(msg) = self.updates.as_ref().and_then(|r| r.try_recv().ok()) {
             match msg {
                 Notice::Found(p) => {
@@ -418,6 +470,8 @@ impl App {
                     }
                     self.peers.push(p);
                 }
+                Notice::Remote(name) => self.remote = name,
+                Notice::Latency(..) => {}
                 Notice::Status(s) => self.text(STATUS, &s),
                 Notice::Compare(code, mode, choice) => {
                     self.text(
@@ -428,9 +482,57 @@ impl App {
                         ),
                     );
                     self.text(CODE, &code);
+                    unsafe {
+                        SendMessageW(
+                            GetDlgItem(self.hwnd, KEY),
+                            BM_SETCHECK,
+                            mode.keys() as usize,
+                            0,
+                        );
+                        SendMessageW(
+                            GetDlgItem(self.hwnd, MOUSE),
+                            BM_SETCHECK,
+                            mode.mouse() as usize,
+                            0,
+                        );
+                    }
                     self.choice = Some(choice);
                 }
                 Notice::Live(mode) => {
+                    if let Some(i) = self.joining.take() {
+                        let registered = unsafe {
+                            RegisterHotKey(
+                                self.hwnd,
+                                i as i32 + 1,
+                                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                                0x31 + i as u32,
+                            )
+                        };
+                        if registered == 0 {
+                            self.cancel.store(true, Ordering::Release);
+                            self.text(STATUS,"Shortcut already in use. Disconnect the conflicting shortcut and retry.");
+                            continue;
+                        }
+                        self.pending = None;
+                        self.local();
+                        self.slots[i] = Some(Device {
+                            input: self.events.take().unwrap(),
+                            updates: self.updates.take().unwrap(),
+                            cancel: self.cancel.clone(),
+                            mode,
+                            name: self.remote.clone(),
+                            latency: String::new(),
+                        });
+                        self.selected = i;
+                        self.text(CODE, "");
+                        self.text(
+                            STATUS,
+                            &format!("Paired. Ctrl+Alt+{} switches to {}.", i + 1, self.remote),
+                        );
+                        self.show_slots();
+                        self.refresh();
+                        continue;
+                    }
                     self.live = true;
                     self.mode = mode;
                     self.text(CODE, "");
@@ -445,6 +547,7 @@ impl App {
                 }
                 Notice::End(s) => {
                     self.local();
+                    self.joining = None;
                     self.live = false;
                     self.choice = None;
                     self.events = None;
@@ -471,8 +574,16 @@ impl App {
                     self.begin(network::search);
                 }
                 VISIBLE if self.updates.is_none() => {
-                    self.text(STATUS, "Opening a local receiver…");
-                    self.begin(|tx, c| network::visible(tx, c, &mut WindowsOutput));
+                    let Some(i) = self.slots.iter().position(Option::is_none) else {
+                        return;
+                    };
+                    self.pending = None;
+                    self.local();
+                    self.joining = Some(i);
+                    self.remote.clear();
+                    let (queue, rx) = mpsc::sync_channel(512);
+                    self.events = Some(queue);
+                    self.begin(move |tx, c| network::host(i, tx, c, rx));
                 }
                 PAIR if self.updates.is_none() => {
                     let i = SendMessageW(GetDlgItem(self.hwnd, LIST), LB_GETCURSEL, 0, 0) as usize;
@@ -486,12 +597,16 @@ impl App {
                         self.text(STATUS, "Select Keyboard, Mouse, or both.");
                         return;
                     }
-                    let (queue, rx) = mpsc::sync_channel(192);
-                    self.events = Some(queue);
-                    self.text(STATUS, "Connecting to the selected computer…");
-                    self.begin(move |tx, c| network::connect(&peer, mode, tx, c, rx));
+                    self.text(STATUS, "Connecting to the selected host...");
+                    self.begin(move |tx, c| {
+                        network::connect(&peer, mode, tx, c, &mut WindowsOutput)
+                    });
                 }
                 STOP => {
+                    self.pending = None;
+                    for d in self.slots.iter().flatten() {
+                        d.cancel.store(true, Ordering::Release);
+                    }
                     self.local();
                     self.cancel.store(true, Ordering::Release);
                     if let Some(c) = self.choice.take() {
@@ -505,73 +620,12 @@ impl App {
                         self.text(STATUS, "Waiting for the other computer to confirm…");
                     }
                 }
-                ROUTE if self.live && self.events.is_some() => {
-                    if self.active {
-                        self.local()
-                    } else {
-                        self.active = true;
-                        SetFocus(self.hwnd);
-                        self.text(
-                            STATUS,
-                            &format!(
-                                "Sharing {}. F12 returns control to this PC.",
-                                self.mode.label()
-                            ),
-                        );
-                    }
+                ROUTE if self.slots[self.selected].is_some() => {
+                    self.switch(self.selected);
                 }
                 _ => {}
             }
             self.refresh();
-        }
-    }
-    fn mouse(&mut self, msg: u32, p: WPARAM, l: LPARAM) {
-        if !self.active || !self.mode.mouse() {
-            return;
-        }
-        let mut x = (l as i16) as i32;
-        let mut y = ((l >> 16) as i16) as i32;
-        if msg == WM_MOUSEWHEEL {
-            let mut pt = POINT { x, y };
-            unsafe {
-                ScreenToClient(self.hwnd, &mut pt);
-            }
-            x = pt.x;
-            y = pt.y;
-        }
-        let inside = (22..507).contains(&x) && (393..527).contains(&y);
-        if !inside && self.mouse_buttons == 0 {
-            return;
-        }
-        let nx = ((x - 22).clamp(0, 484) * 65535 / 484) as u16;
-        let ny = ((y - 393).clamp(0, 133) * 65535 / 133) as u16;
-        match msg {
-            WM_MOUSEMOVE => self.emit(Input::Move(nx, ny)),
-            WM_MOUSEWHEEL => self.emit(Input::Wheel((p >> 16) as i16)),
-            _ => {
-                let (b, down) = match msg {
-                    WM_LBUTTONDOWN => (0, true),
-                    WM_LBUTTONUP => (0, false),
-                    WM_RBUTTONDOWN => (1, true),
-                    WM_RBUTTONUP => (1, false),
-                    WM_MBUTTONDOWN => (2, true),
-                    WM_MBUTTONUP => (2, false),
-                    _ => return,
-                };
-                self.emit(Input::Move(nx, ny));
-                self.emit(Input::Button(b, down));
-                unsafe {
-                    if down {
-                        self.mouse_buttons |= 1 << b;
-                        SetCapture(self.hwnd);
-                    } else {
-                        self.mouse_buttons &= !(1 << b);
-                        if self.mouse_buttons == 0 {
-                            ReleaseCapture();
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -590,34 +644,42 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
             };
             let s = app.as_mut()?;
             match msg {
+                WM_ERASEBKGND => {
+                    let mut rect = zeroed();
+                    GetClientRect(w, &mut rect);
+                    FillRect(p as HDC, &rect, s.background);
+                    Some(1)
+                }
                 WM_CTLCOLORSTATIC => {
-                    SetBkColor(p as HDC, WHITE);
-                    SetTextColor(p as HDC, 0x00433625);
+                    SetBkColor(p as HDC, BACKGROUND);
+                    SetTextColor(
+                        p as HDC,
+                        if GetDlgCtrlID(l as HWND) == 1 {
+                            ACCENT
+                        } else {
+                            TEXT
+                        },
+                    );
                     Some(s.background as isize)
                 }
                 WM_COMMAND if (p >> 16) == 0 => {
                     s.action((p & 65535) as i32);
                     Some(0)
                 }
-                WM_CLOSE if s.updates.is_some() => {
+                WM_CLOSE if s.updates.is_some() || s.slots.iter().any(Option::is_some) => {
                     s.closing = true;
                     s.action(STOP);
                     Some(0)
                 }
                 WM_TIMER => {
                     s.poll();
-                    if s.closing && s.updates.is_none() {
+                    if s.closing && s.updates.is_none() && s.slots.iter().all(Option::is_none) {
                         PostMessageW(w, WM_CLOSE, 0, 0);
                     }
                     Some(0)
                 }
-                WM_ACTIVATE if p & 65535 == 0 => {
-                    s.local();
-                    Some(0)
-                }
-                WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
-                | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
-                    s.mouse(msg, p, l);
+                WM_HOTKEY if (1..=4).contains(&p) => {
+                    s.switch(p - 1);
                     Some(0)
                 }
                 _ => None,
@@ -659,38 +721,8 @@ pub fn run() {
         ShowWindow(w, SW_SHOW);
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-            let consumed = APP.with(|c| {
-                let mut b = c.borrow_mut();
-                let s = b.as_mut().unwrap();
-                if !s.active
-                    || GetForegroundWindow() != w
-                    || !matches!(
-                        m.message,
-                        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
-                    )
-                {
-                    return false;
-                }
-                let down = matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN);
-                if m.wParam == VK_F12 as usize {
-                    if down {
-                        s.local();
-                    }
-                    return true;
-                }
-                if !s.mode.keys() {
-                    return false;
-                }
-                let scan = ((m.lParam >> 16) & 0x1ff) as u16;
-                if (1..=127).contains(&(scan & 255)) {
-                    s.emit(Input::Key(scan, down));
-                }
-                true
-            });
-            if !consumed {
-                TranslateMessage(&m);
-                DispatchMessageW(&m);
-            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
         }
         APP.with(|c| {
             if let Some(s) = c.borrow_mut().take() {

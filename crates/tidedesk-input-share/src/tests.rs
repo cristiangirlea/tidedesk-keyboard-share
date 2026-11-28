@@ -9,7 +9,7 @@ impl Output for Recorder {
         Ok(())
     }
 }
-fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
+fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Result<Vec<Input>> {
     let (listener, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
     let p = Peer {
         name: "Test".into(),
@@ -22,16 +22,15 @@ fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
     let cancel2 = cancel.clone();
     let records = Recorder::default();
     let mut output = records.clone();
-    let rx = thread::spawn(move || {
-        server(
-            quic::accept(listener, &cancel2)?,
-            &tx,
-            &cancel2,
-            &mut output,
-        )
-    });
     let (q, commands) = mpsc::sync_channel(16);
-    let sx = thread::spawn(move || connect(&p, mode, &tx2, &cancel, commands));
+    let sx = thread::spawn(move || {
+        send_inputs(quic::accept(listener, &cancel2)?, &tx2, &cancel2, commands)
+    });
+    let rx = thread::spawn(move || connect(&p, mode, &tx, &cancel, &mut output));
+    ensure!(
+        matches!(ui2.recv_timeout(IO)?, Notice::Remote(_)),
+        "Missing host peer"
+    );
     let Notice::Compare(left, lmode, l) = ui.recv_timeout(IO)? else {
         bail!("Missing receiver comparison")
     };
@@ -58,6 +57,9 @@ fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
             matches!(ui2.recv_timeout(IO)?, Notice::Live(_)),
             "Sender did not activate"
         );
+        for event in extra {
+            q.send(*event)?;
+        }
         if mode.mouse() {
             q.send(Input::Move(600, 400))?;
             q.send(Input::Button(0, true))?;
@@ -74,6 +76,20 @@ fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
     let events = records.0.lock().unwrap().clone();
     Ok(events)
 }
+fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
+    session_with_events(mode, approve_both, &[])
+}
+
+#[test]
+fn burst_preserves_every_move_and_button_boundary() -> Result<()> {
+    let mut burst = vec![Input::Button(0, true)];
+    burst.extend((0..250).map(|i| Input::Move(i, -i)));
+    burst.push(Input::Button(0, false));
+    let events = session_with_events(Mode(2), true, &burst)?;
+    assert_eq!(&events[..burst.len()], burst.as_slice());
+    Ok(())
+}
+
 #[test]
 fn both_confirm_and_held_inputs_are_released() -> Result<()> {
     assert_eq!(

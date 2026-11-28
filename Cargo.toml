@@ -1,18 +1,19 @@
+[workspace]
+members = ["crates/tidedesk-input-share"]
+default-members = [".","crates/tidedesk-input-share"]
+resolver = "3"
+
 [package]
 name = "tidedesk-keyboard-share"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
+tidedesk-input-share = { path = "crates/tidedesk-input-share", version = "0.3.0" }
 anyhow = "1"
 if-addrs = "0.13"
-quinn = { version = "0.11.9", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
-rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
-ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation","Win32_UI_Shell","Win32_System_SystemInformation","Win32_Graphics_Gdi","Win32_System_LibraryLoader","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"] }

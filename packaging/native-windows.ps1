@@ -23,4 +23,4 @@ foreach ($pkg in ($meta.packages | Sort-Object name,version)) {
 $exe = (Resolve-Path 'target/release/tidedesk-keyboard-share.exe').Path
 $obj = Join-Path $out 'installer.wixobj'
 Run candle @('-nologo','-arch','x64',"-dExe=$exe","-dNotices=$notices",'-out',$obj,'packaging/native-windows.wxs')
-Run light @('-nologo','-out','dist/TideDesk-Keyboard-Share-Windows-x64-0.2.1-preview.1.msi',$obj)
+Run light @('-nologo','-out','dist/TideDesk-Keyboard-Share-Windows-x64-0.3.0-preview.1.msi',$obj)
