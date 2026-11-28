@@ -72,10 +72,10 @@ def pair(host, peer, slot, with_mouse=False):
     wait(lambda: "Visible for" in label(host), "Host did not start")
     click(peer, 101)
     wait(lambda: win32gui.IsWindowEnabled(child(peer, 104)), "Discovery failed")
-    if with_mouse:
+    if bool(win32gui.SendMessage(child(peer, 106), 0x00f0, 0, 0)) != with_mouse:
         click(peer, 106)
     click(peer, 104)
-    wait(lambda: len(label(peer, 111)) == 7 and label(peer, 111) == label(host, 111), "Comparison codes differ")
+    wait(lambda: len(label(peer, 111)) == 14 and label(peer, 111) == label(host, 111), "Comparison codes differ")
     expected = "keyboard and mouse" if with_mouse else "keyboard"
     assert f"allowing {expected}." in label(peer)
     click(host, 107)
@@ -150,7 +150,7 @@ def check_keyboard_pairing():
     wait(lambda: win32gui.IsWindowEnabled(child(receiver, 104)), "Keyboard search found no host")
     activate_by_keyboard(receiver, 106)
     activate_by_keyboard(receiver, 104)
-    wait(lambda: len(label(host, 111)) == 7 and label(host, 111) == label(receiver, 111),
+    wait(lambda: len(label(host, 111)) == 14 and label(host, 111) == label(receiver, 111),
          "Keyboard pairing codes differed")
     assert "allowing keyboard and mouse" in label(receiver)
     assert all(win32gui.IsWindowVisible(child(receiver, i)) for i in (107, 108, 111))
@@ -191,6 +191,33 @@ def check_shortcut_conflict():
 
 
 try:
+    if "--settings" in sys.argv:
+        import tempfile
+        settings_root = tempfile.TemporaryDirectory()
+        os.environ['LOCALAPPDATA'] = settings_root.name
+        sender = launch()
+        receiver = launch("Settings-" + uuid.uuid4().hex[:8])
+        pair(sender, receiver, 1, with_mouse=True)
+        click(sender, 117)
+        assert win32gui.IsWindowVisible(child(sender, 119))
+        win32gui.SendMessage(child(sender, 119), win32con.CB_SETCURSEL, 8, 0)
+        click(sender, 121)
+        click(sender, 122)
+        wait(lambda: "Settings saved" in label(sender), "Could not save computer")
+        click(sender, 117)
+        switch(sender, 9, "Sharing keyboard with")
+        switch(sender, 9, "Input is local")
+        click(receiver, 108)
+        wait(lambda: not win32gui.IsWindowEnabled(child(sender, 109)), "Peer still connected")
+        pair(sender, receiver, 9, with_mouse=True)
+        switch(sender, 9, "Sharing keyboard with")
+        switch(sender, 9, "Input is local")
+        click(sender, 117)
+        click(sender, 123)
+        wait(lambda: not win32gui.IsWindowEnabled(child(sender, 109)), "Forget did not disconnect")
+        assert win32gui.SendMessage(child(sender, 118), win32con.CB_GETCOUNT, 0, 0) == 0
+        print("Profile persistence across reconnect, approved input selection, custom shortcut and forgetting passed.")
+        sys.exit(0)
     if "--keyboard-navigation" in sys.argv:
         check_keyboard_navigation()
         check_keyboard_pairing()

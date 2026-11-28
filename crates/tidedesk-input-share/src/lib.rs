@@ -32,10 +32,10 @@ use std::{
 };
 
 const PORT: u16 = 48371;
-const MAGIC: &[u8] = b"TKS4";
+const MAGIC: &[u8] = b"TKS5";
 const IO: Duration = Duration::from_secs(4);
 const WAIT: Duration = Duration::from_secs(120);
-const ALPN: &[u8] = b"tidedesk-input/4";
+const ALPN: &[u8] = b"tidedesk-input/5";
 pub type Cancel = Arc<AtomicBool>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -260,7 +260,7 @@ fn discover(targets: BTreeSet<Ipv4Addr>, tx: &Sender<Notice>, cancel: &Cancel) -
     sock.set_broadcast(true)?;
     sock.set_read_timeout(Some(Duration::from_millis(200)))?;
     let mut probe = [0u8; 512];
-    probe[..4].copy_from_slice(b"TKQ4");
+    probe[..4].copy_from_slice(b"TKQ5");
     let mut next = Instant::now();
     let mut until = Instant::now() + Duration::from_secs(9);
     let mut seen = BTreeSet::new();
@@ -344,9 +344,11 @@ fn compare<S: Read + Write>(
     } else {
         (&theirs, &ours)
     };
-    let value = hash(&[b"TKS2 display", binding, &[mode.0], a, b]);
-    let n = u64::from_be_bytes(value[..8].try_into().unwrap()) % 1_000_000;
-    Ok(format!("{:03} {:03}", n / 1000, n % 1000))
+    let value = hash(&[b"TKS5 display", binding, &[mode.0], a, b]);
+    Ok(format!(
+        "{:02X}{:02X} {:02X}{:02X} {:02X}{:02X}",
+        value[0], value[1], value[2], value[3], value[4], value[5]
+    ))
 }
 fn approve<S: Read + Write>(
     s: &mut S,
@@ -506,7 +508,7 @@ pub fn host(
         while !flag.load(Ordering::Acquire) {
             if let Ok((512, SocketAddr::V4(a))) = discovery.recv_from(&mut buf)
                 && private(*a.ip())
-                && &buf[..4] == b"TKQ4"
+                && &buf[..4] == b"TKQ5"
                 && msg.len() <= 512
             {
                 let _ = discovery.send_to(&msg, a);

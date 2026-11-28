@@ -69,9 +69,13 @@ pub(super) unsafe fn button(app: &App, item: &DRAWITEMSTRUCT) {
         let dc = item.hDC;
         let id = item.CtlID as i32;
         let mut r = item.rcItem;
-        let nav = matches!(id, NAV_HOST | NAV_CONNECT);
+        let nav = matches!(id, NAV_HOST | NAV_CONNECT | settings::NAV);
         let host = app.joining.is_some() || app.slots.iter().any(Option::is_some) || app.host_page;
-        let active = nav && ((id == NAV_HOST) == host);
+        let active = if app.settings_page {
+            id == settings::NAV
+        } else {
+            nav && id != settings::NAV && ((id == NAV_HOST) == host)
+        };
         let primary = matches!(id, FIND | VISIBLE | PAIR | CONFIRM | ROUTE)
             && !(matches!(app.stage, Some(layout::Stage::Hosts)) && id == FIND);
         let pressed = item.itemState & ODS_SELECTED != 0;
@@ -102,7 +106,13 @@ pub(super) unsafe fn button(app: &App, item: &DRAWITEMSTRUCT) {
         let mut buf = [0u16; 100];
         let n = GetWindowTextW(item.hwndItem, buf.as_mut_ptr(), buf.len() as i32);
         if nav {
-            let symbol = if id == NAV_HOST { "▣" } else { "→" };
+            let symbol = if id == settings::NAV {
+                "⚙"
+            } else if id == NAV_HOST {
+                "▣"
+            } else {
+                "→"
+            };
             let mut ir = r;
             ir.left += 12;
             DrawTextW(

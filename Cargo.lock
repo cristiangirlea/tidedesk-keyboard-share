@@ -708,11 +708,12 @@ dependencies = [
 
 [[package]]
 name = "tidedesk-keyboard-share"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "cc",
  "if-addrs",
+ "tempfile",
  "tidedesk-input-share",
  "windows-sys 0.59.0",
  "winresource",
