@@ -1,0 +1,43 @@
+#import "../src/macos/host.m"
+#import <assert.h>
+
+static int lastKind, first, second, sends;
+bool tks_host_input(const void *context,int kind,int a,int b){
+    assert(context);
+    lastKind=kind;first=a;second=b;sends++;
+    return true;
+}
+
+static void check(TKSHost *host,CGEventRef event,CGEventType type,BOOL routed,int kind,int a,int b){
+    int before=sends;
+    CGEventRef local=capture(NULL,type,event,(__bridge void *)host);
+    assert(routed ? local==NULL : local==event);
+    assert(sends==before+(routed?1:0));
+    if(routed){if(first!=a || second!=b)fprintf(stderr,"type %d actual %d %d expected %d %d\n",type,first,second,a,b);assert(lastKind==kind);assert(first==a);assert(second==b);}
+}
+
+int main(void){
+    @autoreleasepool{
+        TKSHost *host=[TKSHost new]; host->queues[0]=(__bridge void *)host;
+        CGEventRef key=CGEventCreateKeyboardEvent(NULL,kVK_ANSI_A,true);
+        CGEventRef pointer=CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,CGPointMake(10,10),kCGMouseButtonLeft);
+        CGEventSetIntegerValueField(pointer,kCGMouseEventDeltaX,7);
+        CGEventSetIntegerValueField(pointer,kCGMouseEventDeltaY,-4);
+        for(int mode=1;mode<=3;mode++){
+            host->modes[0]=mode; host->active=0;
+            check(host,key,kCGEventKeyDown,mode&1,1,kVK_ANSI_A,1);
+            check(host,key,kCGEventKeyUp,mode&1,1,kVK_ANSI_A,0);
+            check(host,pointer,kCGEventMouseMoved,(mode&2)!=0,2,7,-4);
+            check(host,pointer,kCGEventLeftMouseDown,(mode&2)!=0,3,0,1);
+            check(host,pointer,kCGEventLeftMouseUp,(mode&2)!=0,3,0,0);
+            CGEventRef f12=CGEventCreateKeyboardEvent(NULL,kVK_F12,true);
+            check(host,f12,kCGEventKeyDown,true,0,0,0);
+            assert(host->active==-1);
+            check(host,key,kCGEventKeyDown,false,0,0,0);
+            check(host,pointer,kCGEventMouseMoved,false,0,0,0);
+            CFRelease(f12);
+        }
+        CFRelease(key);CFRelease(pointer);
+        puts("Keyboard only, mouse only, both, local pass-through, and F12 release passed.");
+    }
+}

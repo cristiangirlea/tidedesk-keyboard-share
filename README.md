@@ -39,6 +39,14 @@ The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest valida
 
 The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides LAN discovery, QUIC pairing, capability checks and keyboard/mouse event delivery. Depend on it by path from this checkout. Run `search`, `host` and `connect` on worker threads. Present the matching-code decision to both users before accepting input. Receivers can use `windows::WindowsOutput` on Windows or implement the `Output` trait themselves. The desktop application owns the windows, routing shortcuts and installer. Build the library alone with `cargo build -p tidedesk-input-share`.
 
+## Mac host preview (0.3.9)
+
+Choose **Share from this Mac** on the Mac with your keyboard and mouse. Enable TideDesk Keyboard Share under **System Settings → Privacy & Security → Accessibility**. Choose **Pair a computer** and search for the Mac in the Windows receiver. Compare all three groups of the code on both screens and approve the selected input devices.
+
+In **Computer settings**, select a paired PC, choose Keyboard, Mouse, or both, then save a **Control+Option+number** shortcut. The same shortcut switches back. **F12** returns control to the Mac even in mouse-only mode. **Forget** deletes the saved preferences and disconnects that computer. Choose **Receive on this Mac** to use the Mac as a receiver instead.
+
+On macOS, run the capture policy test with `clang -fobjc-arc -Wall -Werror tests/macos_host.m -framework AppKit -framework Carbon -framework ApplicationServices -o /tmp/tks-host-test && /tmp/tks-host-test`. It exercises keyboard-only, mouse-only, combined input, local pass-through and F12 using controlled events.
+
 ## Windows settings
 
 In the 0.3.8 Windows app, open **Settings** on the host and select a paired computer. Choose Keyboard, Mouse, both, or neither, assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9, then select **Save settings**. Unchecked devices continue to work on the host. Changing the active computer's settings returns input to the host before the next switch. F12 always returns control while sharing.

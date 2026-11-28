@@ -1,3 +1,4 @@
+mod host;
 use anyhow::{Context, Result};
 use std::{
     ffi::{CStr, CString, c_char},
@@ -51,6 +52,20 @@ pub fn main() {
     }
 }
 fn run() -> Result<()> {
+    if std::env::args().any(|arg| arg == "--host") {
+        return host::run();
+    }
+    let roles = ["Receive on this Mac", "Share from this Mac"].map(str::to_owned);
+    match choose(
+        "TideDesk Keyboard Share",
+        "Where are the keyboard and mouse connected?",
+        &roles,
+        "Continue",
+    ) {
+        Some(1) => return host::run(),
+        Some(0) => {}
+        _ => return Ok(()),
+    }
     let modes = ["Keyboard and mouse", "Keyboard", "Mouse"].map(str::to_owned);
     let Some(i) = choose(
         "Receive on this Mac",

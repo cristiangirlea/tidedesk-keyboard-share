@@ -283,7 +283,14 @@ fn discover(targets: BTreeSet<Ipv4Addr>, tx: &Sender<Notice>, cancel: &Cancel) -
                     tx.send(Notice::Found(p))?;
                 }
             }
-            Err(e) if timeout(&e) => {}
+            // An individual discovery target can answer a UDP probe with ICMP
+            // port-unreachable. Keep receiving replies from the other hosts.
+            Err(e)
+                if timeout(&e)
+                    || matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionRefused
+                    ) => {}
             Err(e) => return Err(e.into()),
         }
     }
