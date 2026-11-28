@@ -1,0 +1,180 @@
+use super::*;
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::{Connection, Endpoint, RecvStream, SendStream, TransportConfig};
+use std::{future::Future, io, sync::OnceLock};
+use tokio::runtime::{Builder, Runtime};
+
+fn runtime() -> &'static Runtime {
+    static RT: OnceLock<Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("QUIC runtime")
+    })
+}
+fn transport() -> Arc<TransportConfig> {
+    let mut t = TransportConfig::default();
+    t.max_concurrent_bidi_streams(1u8.into())
+        .max_concurrent_uni_streams(0u8.into())
+        .receive_window(8192u32.into())
+        .stream_receive_window(8192u32.into())
+        .keep_alive_interval(Some(Duration::from_secs(1)));
+    Arc::new(t)
+}
+pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
+    let generated = rcgen::generate_simple_self_signed(vec!["keyboard.local".into()])?;
+    let cert = generated.cert.der().clone();
+    let mut tls = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.clone()],
+            PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der()).into(),
+        )?;
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let mut conf = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
+    conf.transport_config(transport());
+    conf.max_incoming(8);
+    let _guard = runtime().enter();
+    Ok((Endpoint::server(conf, addr)?, cert.to_vec()))
+}
+fn wait<T>(f: impl Future<Output = T>, cancel: &Cancel, limit: Duration) -> io::Result<T> {
+    runtime().block_on(async {
+        let end = tokio::time::Instant::now() + limit;
+        tokio::pin!(f);
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Stopped"));
+            }
+            let step = (tokio::time::Instant::now() + Duration::from_millis(100)).min(end);
+            if let Ok(v) = tokio::time::timeout_at(step, &mut f).await {
+                return Ok(v);
+            }
+            if tokio::time::Instant::now() >= end {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+        }
+    })
+}
+pub(super) struct Wire {
+    _endpoint: Endpoint,
+    conn: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    cancel: Cancel,
+    pub(super) limit: Duration,
+}
+impl Wire {
+    pub(super) fn halves(&mut self) -> (impl Read + Send + '_, impl Write + '_) {
+        (
+            StreamReader(&mut self.recv, &self.cancel, self.limit),
+            StreamWriter(&mut self.send, &self.cancel, self.limit),
+        )
+    }
+    pub(super) fn remote_ip(&self) -> std::net::IpAddr {
+        self.conn.remote_address().ip()
+    }
+    pub(super) fn binding(&self) -> Result<[u8; 32]> {
+        let mut key = [0; 32];
+        self.conn
+            .export_keying_material(&mut key, ALPN, b"")
+            .map_err(|_| anyhow!("QUIC binding unavailable"))?;
+        Ok(key)
+    }
+}
+struct StreamReader<'a>(&'a mut RecvStream, &'a Cancel, Duration);
+struct StreamWriter<'a>(&'a mut SendStream, &'a Cancel, Duration);
+
+impl Read for Wire {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        self.halves().0.read(b)
+    }
+}
+impl Read for StreamReader<'_> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        wait(self.0.read(b), self.1, self.2)?
+            .map(|n| n.unwrap_or(0))
+            .map_err(io::Error::other)
+    }
+}
+impl Write for Wire {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.halves().1.write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Write for StreamWriter<'_> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        wait(self.0.write(b), self.1, self.2)?.map_err(io::Error::other)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Drop for Wire {
+    fn drop(&mut self) {
+        let _ = self.send.finish();
+    }
+}
+pub(super) fn accept(ep: Endpoint, cancel: &Cancel) -> Result<Wire> {
+    let conn = wait(
+        async {
+            loop {
+                let incoming = ep.accept().await.context("Receiver closed")?;
+                if !matches!(incoming.remote_address(),SocketAddr::V4(a) if private(*a.ip())) {
+                    incoming.refuse();
+                    continue;
+                }
+                if !incoming.remote_address_validated() {
+                    let _ = incoming.retry();
+                    continue;
+                }
+                if let Ok(Ok(c)) = tokio::time::timeout(IO, incoming).await {
+                    return Ok::<_, anyhow::Error>(c);
+                }
+            }
+        },
+        cancel,
+        WAIT,
+    )??;
+    let (send, recv) = wait(conn.accept_bi(), cancel, IO)??;
+    Ok(Wire {
+        _endpoint: ep,
+        conn,
+        send,
+        recv,
+        cancel: cancel.clone(),
+        limit: IO,
+    })
+}
+pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(p.cert.clone()))?;
+    let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let mut cfg = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
+    cfg.transport_config(transport());
+    let (ep, pending) = {
+        let _guard = runtime().enter();
+        let mut ep = Endpoint::client("0.0.0.0:0".parse()?)?;
+        ep.set_default_client_config(cfg);
+        let pending = ep.connect(p.addr, "keyboard.local")?;
+        (ep, pending)
+    };
+    let conn = wait(pending, cancel, IO)
+        .context("QUIC receiver unreachable. Check visibility and Windows Firewall")??;
+    let (send, recv) = wait(conn.open_bi(), cancel, IO)??;
+    Ok(Wire {
+        _endpoint: ep,
+        conn,
+        send,
+        recv,
+        cancel: cancel.clone(),
+        limit: IO,
+    })
+}

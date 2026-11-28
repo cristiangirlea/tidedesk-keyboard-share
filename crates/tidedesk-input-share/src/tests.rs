@@ -1,0 +1,275 @@
+use super::*;
+use std::sync::Mutex;
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Input>>>);
+impl Output for Recorder {
+    fn apply(&mut self, e: Input) -> Result<()> {
+        self.0.lock().unwrap().push(e);
+        Ok(())
+    }
+}
+fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Result<Vec<Input>> {
+    let (listener, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
+    let p = Peer {
+        name: "Test".into(),
+        addr: listener.local_addr()?,
+        cert,
+    };
+    let (tx, ui) = mpsc::channel();
+    let (tx2, ui2) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel2 = cancel.clone();
+    let records = Recorder::default();
+    let mut output = records.clone();
+    let (q, commands) = mpsc::sync_channel(16);
+    let sx = thread::spawn(move || {
+        send_inputs(quic::accept(listener, &cancel2)?, &tx2, &cancel2, commands)
+    });
+    let rx = thread::spawn(move || connect(&p, mode, &tx, &cancel, &mut output));
+    ensure!(
+        matches!(ui2.recv_timeout(IO)?, Notice::Remote(_)),
+        "Missing host peer"
+    );
+    let Notice::Compare(left, lmode, l) = ui.recv_timeout(IO)? else {
+        bail!("Missing receiver comparison")
+    };
+    let Notice::Compare(right, rmode, r) = ui2.recv_timeout(IO)? else {
+        bail!("Missing sender comparison")
+    };
+    ensure!(
+        left == right && lmode == mode && rmode == mode,
+        "Code or permissions differed"
+    );
+    l.send(true)?;
+    ensure!(
+        ui.recv_timeout(Duration::from_millis(50)).is_err(),
+        "Activated after one confirmation"
+    );
+    ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
+    r.send(approve_both)?;
+    if approve_both {
+        ensure!(
+            matches!(ui.recv_timeout(IO)?, Notice::Live(_)),
+            "Receiver did not activate"
+        );
+        ensure!(
+            matches!(ui2.recv_timeout(IO)?, Notice::Live(_)),
+            "Sender did not activate"
+        );
+        for event in extra {
+            q.send(*event)?;
+        }
+        if mode.mouse() {
+            q.send(Input::Move(600, 400))?;
+            q.send(Input::Button(0, true))?;
+            q.send(Input::Wheel(120))?;
+        }
+        if mode.keys() {
+            q.send(Input::Key(42, true))?;
+        }
+    }
+    drop(q);
+    let s = sx.join().unwrap();
+    let _ = rx.join().unwrap();
+    ensure!(s.is_ok() == approve_both, "Unexpected sender result: {s:?}");
+    let events = records.0.lock().unwrap().clone();
+    Ok(events)
+}
+fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
+    session_with_events(mode, approve_both, &[])
+}
+
+#[test]
+fn second_report_reaches_receiver_before_first_ack() -> Result<()> {
+    use std::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let writer = TcpStream::connect(listener.local_addr()?)?;
+    let reader = writer.try_clone()?;
+    reader.set_read_timeout(Some(IO))?;
+    let (mut peer, _) = listener.accept()?;
+    peer.set_read_timeout(Some(IO))?;
+    let (input, events) = mpsc::sync_channel(2);
+    let (tx, _notices) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        stream_events(
+            reader,
+            writer,
+            events,
+            &tx,
+            &Arc::new(AtomicBool::new(false)),
+        )
+    });
+    let first = Input::Move(3, -2);
+    let second = Input::Move(-7, 9);
+    input.send(first)?;
+    assert_eq!(read::<5>(&mut peer)?, first.encode());
+    input.send(second)?;
+    assert_eq!(read::<5>(&mut peer)?, second.encode());
+    drop(input);
+    send(&mut peer, &[1, 1])?;
+    worker.join().unwrap()
+}
+
+#[test]
+fn receive_batches_only_adjacent_complete_moves() {
+    struct Fragments {
+        reads: std::collections::VecDeque<Vec<u8>>,
+        acks: Vec<u8>,
+    }
+    impl Read for Fragments {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(bytes) = self.reads.pop_front() else {
+                return Ok(0);
+            };
+            buf[..bytes.len()].copy_from_slice(&bytes);
+            Ok(bytes.len())
+        }
+    }
+    impl Write for Fragments {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.acks.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    #[derive(Default)]
+    struct Groups(Vec<Vec<Input>>);
+    impl Output for Groups {
+        fn apply(&mut self, event: Input) -> Result<()> {
+            self.0.push(vec![event]);
+            Ok(())
+        }
+        fn apply_moves(&mut self, moves: &[(i16, i16)]) -> Result<()> {
+            self.0
+                .push(moves.iter().map(|&(x, y)| Input::Move(x, y)).collect());
+            Ok(())
+        }
+    }
+    let events = [
+        Input::Move(1, 2),
+        Input::Move(-3, 4),
+        Input::Button(0, true),
+        Input::Move(9, -1),
+        Input::Button(0, false),
+    ];
+    let wire: Vec<_> = events.iter().flat_map(|e| e.encode()).collect();
+    let mut stream = Fragments {
+        reads: [
+            wire[..2].to_vec(),
+            wire[2..13].to_vec(),
+            wire[13..].to_vec(),
+        ]
+        .into(),
+        acks: vec![],
+    };
+    let mut groups = Groups::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    assert!(receive_stream(&mut stream, Mode(2), &cancel, &mut groups).is_err());
+    assert_eq!(
+        groups.0,
+        [
+            events[..2].to_vec(),
+            vec![events[2]],
+            vec![events[3]],
+            vec![events[4]]
+        ]
+    );
+    assert_eq!(stream.acks, [1; 5]);
+}
+
+#[test]
+fn burst_preserves_every_move_and_button_boundary() -> Result<()> {
+    let mut burst = vec![Input::Button(0, true)];
+    burst.extend((0..250).map(|i| Input::Move(i, -i)));
+    burst.push(Input::Button(0, false));
+    let events = session_with_events(Mode(2), true, &burst)?;
+    assert_eq!(&events[..burst.len()], burst.as_slice());
+    Ok(())
+}
+
+#[test]
+fn both_confirm_and_held_inputs_are_released() -> Result<()> {
+    assert_eq!(
+        session(Mode(3), true)?,
+        vec![
+            Input::Move(600, 400),
+            Input::Button(0, true),
+            Input::Wheel(120),
+            Input::Key(42, true),
+            Input::Key(42, false),
+            Input::Button(0, false)
+        ]
+    );
+    Ok(())
+}
+#[test]
+fn either_side_can_refuse() -> Result<()> {
+    assert!(session(Mode(1), false)?.is_empty());
+    Ok(())
+}
+#[test]
+fn capabilities_enforced() {
+    assert!(Input::decode(Input::Key(32, true).encode(), Mode(2)).is_err());
+    assert!(Input::decode(Input::Button(0, true).encode(), Mode(1)).is_err());
+}
+#[test]
+fn mouse_only_works() -> Result<()> {
+    assert_eq!(session(Mode(2), true)?.len(), 4);
+    Ok(())
+}
+#[test]
+fn keyboard_only_works() -> Result<()> {
+    assert_eq!(session(Mode(1), true)?.len(), 2);
+    Ok(())
+}
+#[test]
+fn offers_are_bounded() {
+    let from = "192.168.1.10:49000".parse().unwrap();
+    let data = advert(12, b"cert", "Test PC");
+    let p = peer(&data, from).unwrap();
+    assert_eq!(p.name, "Test PC");
+    assert_eq!(p.addr.port(), 12);
+    assert!(peer(&data, "8.8.8.8:49000".parse().unwrap()).is_none());
+    assert!(peer(&data[..6], from).is_none());
+}
+#[test]
+fn loopback_rtt() -> Result<()> {
+    let (ep, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
+    let p = Peer {
+        name: String::new(),
+        addr: ep.local_addr()?,
+        cert,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c = cancel.clone();
+    let t = thread::spawn(move || -> Result<()> {
+        let mut s = quic::accept(ep, &c)?;
+        for _ in 0..2100 {
+            read::<5>(&mut s)?;
+            send(&mut s, &[1])?;
+        }
+        let _ = read::<1>(&mut s);
+        Ok(())
+    });
+    let mut s = quic::dial(&p, &cancel)?;
+    let mut times = Vec::new();
+    for i in 0..2100 {
+        let start = Instant::now();
+        send(&mut s, &Input::Idle.encode())?;
+        read::<1>(&mut s)?;
+        if i >= 100 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "2000 loopback QUIC RTTs, median {:.3} ms, p95 {:.3} ms, p99 {:.3} ms",
+        times[999], times[1899], times[1979]
+    );
+    drop(s);
+    t.join().unwrap()
+}

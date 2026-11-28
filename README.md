@@ -2,20 +2,38 @@
 
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
-[Download the preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
+## Rust preview downloads
 
-## Windows keyboard and mouse sharing
+| Computer | Package | Supported role |
+| --- | --- | --- |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-preview.1) | Host or receiver |
+| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-linux-preview.2) | Receiver |
+| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.4-preview.1.pkg) | Receiver |
+| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.4-preview.1.pkg) | Receiver |
 
-[Download the native Rust preview for Windows x64](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.2.0-preview.1). Install it on both PCs and open **TideDesk Keyboard Share (Rust preview)**.
+On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
-1. On the computer you want to control, choose **Make this PC visible**.
-2. On the computer with the keyboard or mouse, choose **Search nearby**, select the receiver, and choose **Keyboard**, **Mouse**, or both. Click **Pair selected PC**.
-3. Check that both screens show the same six digits and intended devices. Click **Codes match** on both screens. Choose **Stop** if anything differs.
-4. Choose **Start sharing** on the sender. Type with its window focused or move and click inside the mouse area. The area maps to the receiver’s desktop. F12, leaving the window, or **Return to this PC** gives control back. Choose **Stop** to disconnect.
+Build the Rust Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh packaging/native-linux.sh`. Build either Mac package with Rust, Xcode, Python 3, the appropriate Rust target and `sh packaging/native-macos.sh arm64` or `sh packaging/native-macos.sh amd64`.
 
-Visibility lasts two minutes. Each new connection needs fresh approval. Discovery uses IPv4 UDP broadcast on port 48371. The TLS input connection uses a receiver-selected TCP port. Use a trusted LAN that allows communication between clients. Windows Firewall, guest Wi-Fi isolation, or a VPN can prevent discovery. The physical devices may connect to the sender over USB or Bluetooth.
+[Download the earlier Java preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
 
-On Windows, run `cargo test --locked` and `cargo build --release --locked`. Run `./packaging/native-windows.ps1` with WiX 3 on PATH to build the MSI. With pywin32 installed, `python tests/windows_pair.py` exercises the installed app on an isolated Windows desktop.
+## Build and test the Rust preview
+
+Run `cargo test --workspace --locked`. On Windows, build the MSI with `./packaging/native-windows.ps1 -WixBin <WiX-3-bin-directory>`. The cross-platform build commands are listed with the downloads above.
+
+## Embed input sharing in another application
+
+The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides LAN discovery, QUIC pairing, capability checks and keyboard/mouse event delivery. Depend on it by path from this checkout. Run `search`, `host` and `connect` on worker threads. Present the matching-code decision to both users before accepting input. Receivers can use `windows::WindowsOutput` on Windows or implement the `Output` trait themselves. The desktop application owns the windows, routing shortcuts and installer. Build the library alone with `cargo build -p tidedesk-input-share`.
+
+## Share from a Windows host
+
+1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
+2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.
+3. Compare the device choices and six digits on both screens. Click **Codes match** on each.
+4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. Choose **Host a device** again to pair up to three more receivers. The host lists each connected device and its shortcut. Slots last for the current connection.
+5. **Stop** disconnects all connections on the host. If inbound discovery is blocked, **Allow this LAN** on the host requests a Windows firewall rule for the installed executable and local subnet, UDP 48371–48375.
+
+The host shows median and 95th-percentile acknowledgement times in milliseconds over 32 round trips, including heartbeats and groups of input events. These measure the round trip to the receiver application. Display and peripheral latency are outside that measurement.
 
 ## Invitation-based Java preview
 
@@ -28,7 +46,7 @@ These are unsigned preview builds. The Ubuntu 24.04 x64 package has been tested 
 
 Need to see the remote screen as well? [TideDesk remote access](https://tidedesk.app/) supports screen sharing and remote control.
 
-## Build and test
+## Build and test the earlier Java preview
 
 Use a full JDK 21 with jpackage. The build scripts compile the app, run the pairing and input-protocol tests, and package the runtime.
 
