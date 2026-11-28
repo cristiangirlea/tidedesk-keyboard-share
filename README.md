@@ -23,7 +23,7 @@ On Windows, run `cargo test --locked` and `cargo build --release --locked`. Run 
 
 ## Windows host and shortcut development build
 
-Build the 0.3.0 MSI with `./packaging/native-windows.ps1` and install the same version on both PCs. The discovery and pairing protocol changed in this build.
+Build the development MSI with `./packaging/native-windows.ps1` and install the same version on both PCs. The discovery and pairing protocol changed in this build.
 
 1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
 2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.

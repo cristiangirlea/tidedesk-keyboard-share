@@ -20,7 +20,9 @@ foreach ($pkg in ($meta.packages | Sort-Object name,version)) {
     $files = Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(LICEN[SC]E|COPYING|NOTICE|UNLICENSE)'
     foreach ($file in $files) { Add-Content $notices (Get-Content $file.FullName -Raw) }
 }
-$exe = (Resolve-Path 'target/release/tidedesk-keyboard-share.exe').Path
+$app = $meta.packages | Where-Object { $_.name -eq 'tidedesk-keyboard-share' -and $_.id -in $meta.workspace_members }
+$exe = (Resolve-Path (Join-Path $meta.target_directory 'release/tidedesk-keyboard-share.exe')).Path
+$msi = "dist/TideDesk-Keyboard-Share-Windows-x64-$($app.version)-preview.1.msi"
 $obj = Join-Path $out 'installer.wixobj'
-Run candle @('-nologo','-arch','x64',"-dExe=$exe","-dNotices=$notices",'-out',$obj,'packaging/native-windows.wxs')
-Run light @('-nologo','-out','dist/TideDesk-Keyboard-Share-Windows-x64-0.3.0-preview.1.msi',$obj)
+Run candle @('-nologo','-arch','x64',"-dExe=$exe","-dAppVersion=$($app.version)","-dNotices=$notices",'-out',$obj,'packaging/native-windows.wxs')
+Run light @('-nologo','-out',$msi,$obj)
