@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 
 mod capture;
 mod layout;
+mod settings;
 mod theme;
 struct Device {
     input: mpsc::SyncSender<Input>,
@@ -31,6 +32,8 @@ struct Device {
     mode: Mode,
     name: String,
     latency: String,
+    approved: Mode,
+    digit: usize,
 }
 struct App {
     hwnd: HWND,
@@ -55,6 +58,8 @@ struct App {
     sidebar: HBRUSH,
     panel: HBRUSH,
     host_page: bool,
+    settings_page: bool,
+    profile_names: Vec<String>,
     stage: Option<layout::Stage>,
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
@@ -163,7 +168,7 @@ impl App {
             control(hwnd, 4, "STATIC", "Free preview", 24, 440, 140, 23, 0, font);
             // Create controls in their keyboard-navigation order. Layout positions
             // only the controls needed for the current stage of pairing.
-            let button = |id, title, style| {
+            let button = |id, title: &str, style| {
                 control(
                     hwnd,
                     id,
@@ -186,6 +191,7 @@ impl App {
             let connect_tab = button(NAV_CONNECT, "Connect", 0);
             MoveWindow(host_tab, 12, 78, 171, 39, 0);
             MoveWindow(connect_tab, 12, 122, 171, 39, 0);
+            settings::controls(hwnd, font, &button);
             button(FIND, "Search hosts", 0);
             button(VISIBLE, "Host a device", 0);
             control(
@@ -240,6 +246,8 @@ impl App {
                 sidebar: CreateSolidBrush(SIDEBAR),
                 panel: CreateSolidBrush(PANEL),
                 host_page: false,
+                settings_page: false,
+                profile_names: Vec::new(),
                 stage: None,
             };
             s.refresh();
@@ -300,7 +308,11 @@ impl App {
         }
         let toggling_off = self.active && self.selected == slot;
         self.local();
-        self.pending = if toggling_off { None } else { Some(slot) };
+        self.pending = if toggling_off || self.slots[slot].as_ref().is_some_and(|d| d.mode.0 == 0) {
+            None
+        } else {
+            Some(slot)
+        };
     }
     fn poll_devices(&mut self) {
         for i in 0..self.slots.len() {
@@ -324,12 +336,16 @@ impl App {
                 if self.pending == Some(i) {
                     self.pending = None;
                 }
+                let digit = self.slots[i].as_ref().unwrap().digit;
                 self.slots[i] = None;
                 if self.slots[self.selected].is_none() {
                     self.selected = self.slots.iter().position(Option::is_some).unwrap_or(0);
                 }
                 unsafe {
-                    UnregisterHotKey(self.hwnd, i as i32 + 1);
+                    UnregisterHotKey(self.hwnd, digit as i32);
+                }
+                if self.settings_page {
+                    self.load_settings();
                 }
                 if !self.active && self.pending.is_none() && self.updates.is_none() {
                     self.text(STATUS, &format!("Input is local. {reason}"));
@@ -366,16 +382,14 @@ impl App {
     }
     fn show_slots(&self) {
         let mut lines = vec!["Press a shortcut again to return here, or press F12.".to_owned()];
-        for (i, slot) in self.slots.iter().enumerate() {
-            if let Some(d) = slot {
-                lines.push(format!(
-                    "Ctrl+Alt+{}    {}    {}{}",
-                    i + 1,
-                    d.name,
-                    d.mode.label(),
-                    d.latency
-                ));
-            }
+        for d in self.slots.iter().flatten() {
+            lines.push(format!(
+                "Ctrl+Alt+{}    {}    {}{}",
+                d.digit,
+                d.name,
+                d.mode.label(),
+                d.latency
+            ));
         }
         self.text(PAD, &lines.join("\r\n"));
     }
@@ -459,12 +473,19 @@ impl App {
                             mode,
                             name: self.remote.clone(),
                             latency: String::new(),
+                            approved: mode,
+                            digit: i + 1,
                         });
                         self.selected = i;
+                        self.restore_profile(i);
                         self.text(CODE, "");
                         self.text(
                             STATUS,
-                            &format!("Paired. Ctrl+Alt+{} switches to {}.", i + 1, self.remote),
+                            &format!(
+                                "Paired. Ctrl+Alt+{} switches to {}.",
+                                self.slots[i].as_ref().unwrap().digit,
+                                self.remote
+                            ),
                         );
                         self.show_slots();
                         self.refresh();
@@ -503,6 +524,19 @@ impl App {
     fn action(&mut self, id: i32) {
         unsafe {
             match id {
+                settings::NAV => {
+                    self.local();
+                    self.pending = None;
+                    self.settings_page = !self.settings_page;
+                    if self.settings_page {
+                        self.load_settings();
+                    }
+                }
+                settings::SAVE | settings::FORGET => {
+                    if let Err(e) = self.change_profile(id) {
+                        self.text(STATUS, &e.to_string());
+                    }
+                }
                 LAN => {
                     if let Err(e) = crate::lan_permission::request(self.hwnd) {
                         self.text(STATUS, &e.to_string())
@@ -511,6 +545,7 @@ impl App {
                 NAV_CONNECT | NAV_HOST
                     if self.updates.is_none() && self.slots.iter().all(Option::is_none) =>
                 {
+                    self.settings_page = false;
                     self.host_page = id == NAV_HOST;
                     self.stage = None;
                     self.text(STATUS, if self.host_page {
@@ -529,6 +564,7 @@ impl App {
                     // Reserve the shortcut before advertising the matching slot's UDP port.
                     let Some(i) = (0..self.slots.len()).find(|&i| {
                         self.slots[i].is_none()
+                            && !self.slots.iter().flatten().any(|d| d.digit == i + 1)
                             && RegisterHotKey(
                                 self.hwnd,
                                 i as i32 + 1,
@@ -635,6 +671,13 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     );
                     Some(brush as isize)
                 }
+                WM_COMMAND
+                    if (p & 65535) as i32 == settings::COMPUTER
+                        && (p >> 16) == CBN_SELCHANGE as usize =>
+                {
+                    s.show_profile();
+                    Some(0)
+                }
                 WM_COMMAND if (p >> 16) == 0 => {
                     s.action((p & 65535) as i32);
                     Some(0)
@@ -651,8 +694,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     }
                     Some(0)
                 }
-                WM_HOTKEY if (1..=4).contains(&p) => {
-                    s.switch(p - 1);
+                WM_HOTKEY if (1..=9).contains(&p) => {
+                    s.switch_digit(p);
                     Some(0)
                 }
                 _ => None,

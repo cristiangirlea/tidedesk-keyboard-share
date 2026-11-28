@@ -30,7 +30,7 @@ pub(super) fn released() -> bool {
     unsafe {
         [
             VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON,
-            0x31, 0x32, 0x33, 0x34,
+            0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
         ]
         .iter()
         .all(|v| GetAsyncKeyState(*v as i32) >= 0)
@@ -144,9 +144,9 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if down
                     && h.modifiers & 3 != 0
                     && h.modifiers & 12 != 0
-                    && (0x31..=0x34).contains(&k.vkCode)
+                    && (0x31..=0x39).contains(&k.vkCode)
+                    && a.switch_digit((k.vkCode - 0x30) as usize)
                 {
-                    a.switch((k.vkCode - 0x31) as usize);
                     return true;
                 }
                 if (1..=127).contains(&k.scanCode) {

@@ -39,11 +39,19 @@ The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest valida
 
 The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides LAN discovery, QUIC pairing, capability checks and keyboard/mouse event delivery. Depend on it by path from this checkout. Run `search`, `host` and `connect` on worker threads. Present the matching-code decision to both users before accepting input. Receivers can use `windows::WindowsOutput` on Windows or implement the `Output` trait themselves. The desktop application owns the windows, routing shortcuts and installer. Build the library alone with `cargo build -p tidedesk-input-share`.
 
+## Windows settings
+
+In the 0.3.8 Windows app, open **Settings** on the host and select a paired computer. Choose Keyboard, Mouse, both, or neither, assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9, then select **Save settings**. Unchecked devices continue to work on the host. Changing the active computer's settings returns input to the host before the next switch. F12 always returns control while sharing.
+
+Saved preferences identify a computer by its displayed name and local address. Pair again if the address changes. Each connection requires a new code comparison, and settings can enable only the devices approved for that connection. **Forget** removes the saved profile and disconnects that computer if it is online.
+
+Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. The older previews linked above use the previous protocol.
+
 ## Share from a Windows host
 
 1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
 2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.
-3. Compare the device choices and six digits on both screens. Click **Codes match** on each.
+3. Compare the device choices and three groups of four letters or digits on both screens. Click **Codes match** on each.
 4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. Choose **Host a device** again to pair up to three more receivers. The host lists each connected device and its shortcut. The host skips shortcuts already in use by another app. Slots last for the current connection.
 5. **Stop** disconnects all connections on the host. If inbound discovery is blocked, **Allow this LAN** on the host requests a Windows firewall rule for the installed executable and local subnet, UDP 48371–48375.
 

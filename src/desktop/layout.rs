@@ -10,12 +10,15 @@ pub(super) enum Stage {
     Listening,
     Connected,
     Receiving,
+    Settings,
 }
 
 pub(super) fn update(app: &mut App) {
     use Stage::*;
     let stage = if app.choice.is_some() {
         Confirm
+    } else if app.settings_page {
+        Settings
     } else if app.joining.is_some() {
         Listening
     } else if app.live {
@@ -41,6 +44,7 @@ pub(super) fn update(app: &mut App) {
         Confirm => "Confirm pairing",
         Connected => "Paired computers",
         Receiving => "Connected to host",
+        Settings => "Settings",
     };
     app.text(2, title);
     let section = match stage {
@@ -48,6 +52,7 @@ pub(super) fn update(app: &mut App) {
         Hosts => "Nearby hosts",
         Confirm => "Pairing code",
         Connected => "Devices and shortcuts",
+        Settings => "Computer and routing shortcut",
         _ => "",
     };
     app.text(SECTION, section);
@@ -57,6 +62,7 @@ pub(super) fn update(app: &mut App) {
             (MOUSE, 420, 211, 146, 29),
             (FIND, 248, 269, 151, 36),
         ],
+        Settings => settings::LAYOUT,
         HostStart => &[(VISIBLE, 248, 214, 159, 36), (LAN, 419, 214, 171, 36)],
         Hosts => &[
             (LIST, 248, 207, 455, 74),
@@ -89,7 +95,24 @@ pub(super) fn update(app: &mut App) {
             },
         );
         for id in [
-            FIND, VISIBLE, LIST, KEY, MOUSE, PAIR, CODE, CONFIRM, STOP, ROUTE, LAN, PAD,
+            FIND,
+            VISIBLE,
+            LIST,
+            KEY,
+            MOUSE,
+            PAIR,
+            CODE,
+            CONFIRM,
+            STOP,
+            ROUTE,
+            LAN,
+            PAD,
+            settings::COMPUTER,
+            settings::SHORTCUT,
+            settings::KEYS,
+            settings::POINTER,
+            settings::SAVE,
+            settings::FORGET,
         ] {
             let child = GetDlgItem(app.hwnd, id);
             if let Some(&(_, x, y, w, h)) = controls.iter().find(|c| c.0 == id) {
