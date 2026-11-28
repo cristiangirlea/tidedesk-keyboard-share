@@ -1,6 +1,30 @@
 //! Install desktop hooks only while routing an explicitly approved session.
 use super::*;
 use anyhow::ensure;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
+
+struct PhysicalCoordinates(DPI_AWARENESS_CONTEXT);
+
+impl PhysicalCoordinates {
+    fn enter() -> Result<Self> {
+        let previous =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        ensure!(
+            !previous.is_null(),
+            "Windows display scaling context unavailable"
+        );
+        Ok(Self(previous))
+    }
+}
+impl Drop for PhysicalCoordinates {
+    fn drop(&mut self) {
+        unsafe {
+            SetThreadDpiAwarenessContext(self.0);
+        }
+    }
+}
 
 pub(super) fn released() -> bool {
     unsafe {
@@ -33,6 +57,9 @@ impl Hooks {
             h.keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
             ensure!(!h.keyboard.is_null(), "Keyboard routing unavailable");
             if mode.mouse() {
+                // MSLLHOOKSTRUCT.pt always uses physical screen pixels. Cursor APIs
+                // on a DPI-unaware UI thread can return scaled coordinates.
+                let _coordinates = PhysicalCoordinates::enter()?;
                 ensure!(
                     GetPhysicalCursorPos(&mut h.origin) != 0,
                     "Pointer unavailable"
@@ -68,7 +95,9 @@ impl Drop for Hooks {
             }
             if !self.mouse.is_null() {
                 UnhookWindowsHookEx(self.mouse);
-                SetPhysicalCursorPos(self.origin.x, self.origin.y);
+                if let Ok(_coordinates) = PhysicalCoordinates::enter() {
+                    SetPhysicalCursorPos(self.origin.x, self.origin.y);
+                }
             }
         }
     }
