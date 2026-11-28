@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="TideDesk Keyboard Share (Rust preview)" Version="0.2.0" Language="1033"
+  <Product Id="*" Name="TideDesk Keyboard Share (Rust preview)" Version="0.2.1" Language="1033"
            Manufacturer="TideDesk" UpgradeCode="ED416370-9D42-456A-A044-49A14194922D">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64"/>
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Rust preview is already installed."/>

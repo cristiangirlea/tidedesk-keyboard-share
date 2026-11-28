@@ -10,3 +10,6 @@ fn main() {
 fn main() {
     eprintln!("This native preview currently supports Windows.");
 }
+
+#[cfg(windows)]
+mod lan_permission;

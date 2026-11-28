@@ -1,17 +1,16 @@
+mod quic;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use if_addrs::IfAddr;
 use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName};
-use rustls::{
-    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
-};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -22,10 +21,10 @@ use std::{
 };
 
 const PORT: u16 = 48371;
-const MAGIC: &[u8] = b"TKS2";
+const MAGIC: &[u8] = b"TKS3";
 const IO: Duration = Duration::from_secs(4);
 const WAIT: Duration = Duration::from_secs(120);
-const ALPN: &[u8] = b"tidedesk-input/2";
+const ALPN: &[u8] = b"tidedesk-input/3";
 pub type Cancel = Arc<AtomicBool>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -160,14 +159,24 @@ fn peer(data: &[u8], from: SocketAddr) -> Option<Peer> {
     })
 }
 pub fn search(tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
-    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT))
-        .context("Could not open nearby search. Close other search windows")?;
-    sock.set_read_timeout(Some(Duration::from_millis(250)))?;
+    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    sock.set_broadcast(true)?;
+    sock.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let routes = routes()?;
+    let mut probe = [0u8; 512];
+    probe[..4].copy_from_slice(b"TKQ3");
+    let mut next = Instant::now();
     let mut until = Instant::now() + Duration::from_secs(9);
     let mut seen = BTreeSet::new();
     let mut buf = [0; 1200];
     while Instant::now() < until {
         check(cancel)?;
+        if Instant::now() >= next {
+            for (_, broadcast) in &routes {
+                let _ = sock.send_to(&probe, (*broadcast, PORT));
+            }
+            next = Instant::now() + Duration::from_millis(500);
+        }
         match sock.recv_from(&mut buf) {
             Ok((len, src)) => {
                 if let Some(p) = peer(&buf[..len], src)
@@ -193,40 +202,6 @@ fn timeout(e: &std::io::Error) -> bool {
         e.kind(),
         std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
     )
-}
-fn socket(s: &TcpStream) -> Result<()> {
-    // Windows accepted sockets inherit nonblocking mode from the discovery listener.
-    s.set_nonblocking(false)?;
-    s.set_nodelay(true)?;
-    s.set_read_timeout(Some(IO))?;
-    s.set_write_timeout(Some(IO))?;
-    Ok(())
-}
-// Wake a blocked handshake, confirmation read, or input read when the user presses Stop.
-struct Interrupt(mpsc::Sender<()>);
-impl Interrupt {
-    fn watch(s: &TcpStream, cancel: &Cancel) -> Result<Self> {
-        let socket = s.try_clone()?;
-        let stop = cancel.clone();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            while matches!(
-                rx.recv_timeout(Duration::from_millis(80)),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ) {
-                if stop.load(Ordering::Acquire) {
-                    let _ = socket.shutdown(std::net::Shutdown::Both);
-                    break;
-                }
-            }
-        });
-        Ok(Self(tx))
-    }
-}
-impl Drop for Interrupt {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
 }
 fn send(w: &mut impl Write, buf: &[u8]) -> Result<()> {
     w.write_all(buf)?;
@@ -303,18 +278,6 @@ fn approve<S: Read + Write>(
     ensure!(read::<1>(s)? == [1], "Other computer declined pairing");
     Ok(())
 }
-fn config_server() -> Result<(Arc<ServerConfig>, Vec<u8>)> {
-    let generated = rcgen::generate_simple_self_signed(vec!["keyboard.local".to_string()])?;
-    let cert = generated.cert.der().clone();
-    let mut config = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.clone()],
-            PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der()).into(),
-        )?;
-    config.alpn_protocols = vec![ALPN.to_vec()];
-    Ok((Arc::new(config), cert.to_vec()))
-}
 fn receive_stream(
     s: &mut impl ReadWrite,
     mode: Mode,
@@ -378,89 +341,53 @@ fn receive_stream(
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 fn server(
-    tcp: TcpStream,
-    cfg: Arc<ServerConfig>,
+    mut s: quic::Wire,
     tx: &Sender<Notice>,
     cancel: &Cancel,
     out: &mut impl Output,
 ) -> Result<()> {
-    socket(&tcp)?;
-    let _interrupt = Interrupt::watch(&tcp, cancel)?;
-    let mut s = StreamOwned::new(ServerConnection::new(cfg)?, tcp);
     let mode = Mode(read::<1>(&mut s)?[0]);
     ensure!((1..=3).contains(&mode.0), "Unknown device choice");
-    ensure!(
-        s.conn.alpn_protocol() == Some(ALPN),
-        "Incompatible keyboard sharing version"
-    );
-    let binding = s.conn.export_keying_material([0u8; 32], ALPN, None)?;
+    let binding = s.binding()?;
     let code = compare(&mut s, &binding, false, mode)?;
-    s.sock.set_read_timeout(Some(Duration::from_secs(65)))?;
+    s.limit = Duration::from_secs(65);
     approve(&mut s, tx, cancel, code, mode)?;
-    socket(&s.sock)?;
+    s.limit = IO;
     tx.send(Notice::Live(mode))?;
     receive_stream(&mut s, mode, cancel, out)
 }
 pub fn visible(tx: &Sender<Notice>, cancel: &Cancel, out: &mut impl Output) -> Result<()> {
-    let (conf, cert) = config_server()?;
-    let mut listeners = Vec::new();
+    let (ep, cert) = quic::listener((Ipv4Addr::UNSPECIFIED, PORT + 1).into())?;
+    let discovery =
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).context("Discovery port in use")?;
+    discovery.set_read_timeout(Some(Duration::from_millis(200)))?;
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Keyboard Share".into());
-    for (ip, broadcast) in routes()? {
-        let Ok(tcp) = TcpListener::bind((ip, 0)) else {
-            continue;
-        };
-        tcp.set_nonblocking(true)?;
-        let Ok(udp) = UdpSocket::bind((ip, 0)) else {
-            continue;
-        };
-        udp.set_broadcast(true)?;
-        let bytes = advert(tcp.local_addr()?.port(), &cert, &name);
-        listeners.push((tcp, udp, broadcast, bytes))
-    }
-    ensure!(!listeners.is_empty(), "No usable network interface");
-    tx.send(Notice::Status(
-        "Visible for two minutes. Search from the other PC.".into(),
-    ))?;
-    let until = Instant::now() + WAIT;
-    let mut announce = Instant::now();
-    while Instant::now() < until {
-        check(cancel)?;
-        let now = Instant::now();
-        for (tcp, udp, dest, msg) in &listeners {
-            if now >= announce {
-                let _ = udp.send_to(msg, (*dest, PORT));
-            }
-            match tcp.accept() {
-                Ok((s, SocketAddr::V4(a))) if private(*a.ip()) => {
-                    drop(listeners);
-                    return server(s, conf, tx, cancel, out);
-                }
-                Ok(_) => {}
-                Err(e) if timeout(&e) => {}
-                Err(e) => return Err(e.into()),
+    let msg = advert(PORT + 1, &cert, &name);
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = done.clone();
+    let worker = thread::spawn(move || {
+        let mut buf = [0; 513];
+        while !flag.load(Ordering::Acquire) {
+            if let Ok((512, SocketAddr::V4(a))) = discovery.recv_from(&mut buf)
+                && private(*a.ip())
+                && &buf[..4] == b"TKQ3"
+                && msg.len() <= 512
+            {
+                let _ = discovery.send_to(&msg, a);
             }
         }
-        if now >= announce {
-            announce = now + Duration::from_millis(500)
-        }
-        thread::sleep(Duration::from_millis(40));
-    }
-    bail!("Visibility expired. Choose Make visible to try again.")
-}
-fn client_stream(p: &Peer) -> Result<StreamOwned<ClientConnection, TcpStream>> {
-    let mut roots = RootCertStore::empty();
-    roots.add(CertificateDer::from(p.cert.clone()))?;
-    let mut config = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![ALPN.to_vec()];
-    let tcp = TcpStream::connect_timeout(&p.addr, IO)
-        .context("Receiver unavailable. Make it visible and search again")?;
-    socket(&tcp)?;
-    Ok(StreamOwned::new(
-        ClientConnection::new(Arc::new(config), ServerName::try_from("keyboard.local")?)?,
-        tcp,
-    ))
+    });
+    let result = (|| {
+        tx.send(Notice::Status(
+            "Visible for two minutes. Search from the other PC.".into(),
+        ))?;
+        let wire = quic::accept(ep, cancel)?;
+        done.store(true, Ordering::Release);
+        server(wire, tx, cancel, out)
+    })();
+    done.store(true, Ordering::Release);
+    let _ = worker.join();
+    result
 }
 pub fn connect(
     p: &Peer,
@@ -469,15 +396,13 @@ pub fn connect(
     cancel: &Cancel,
     events: Receiver<Input>,
 ) -> Result<()> {
-    let mut s = client_stream(p)?;
-    let _interrupt = Interrupt::watch(&s.sock, cancel)?;
+    let mut s = quic::dial(p, cancel)?;
     send(&mut s, &[mode.0])?;
-    ensure!(s.conn.alpn_protocol() == Some(ALPN), "Incompatible version");
-    let binding = s.conn.export_keying_material([0u8; 32], ALPN, None)?;
+    let binding = s.binding()?;
     let code = compare(&mut s, &binding, true, mode)?;
-    s.sock.set_read_timeout(Some(Duration::from_secs(65)))?;
+    s.limit = Duration::from_secs(65);
     approve(&mut s, tx, cancel, code, mode)?;
-    socket(&s.sock)?;
+    s.limit = IO;
     tx.send(Notice::Live(mode))?;
     loop {
         check(cancel)?;

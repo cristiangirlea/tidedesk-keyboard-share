@@ -106,6 +106,7 @@ const ROUTE: i32 = 109;
 const STATUS: i32 = 110;
 const CODE: i32 = 111;
 const PAD: i32 = 112;
+const LAN: i32 = 113;
 const WHITE: u32 = 0x00ffffff;
 #[allow(clippy::too_many_arguments)] // Mirrors the Win32 control placement and styles.
 unsafe fn control(
@@ -287,6 +288,18 @@ impl App {
                 WS_TABSTOP,
                 font,
             );
+            control(
+                hwnd,
+                LAN,
+                "BUTTON",
+                "Allow this LAN...",
+                244,
+                342,
+                177,
+                35,
+                WS_TABSTOP,
+                font,
+            );
             let pad = control(
                 hwnd,
                 PAD,
@@ -446,6 +459,11 @@ impl App {
     fn action(&mut self, id: i32) {
         unsafe {
             match id {
+                LAN => {
+                    if let Err(e) = crate::lan_permission::request(self.hwnd) {
+                        self.text(STATUS, &e.to_string())
+                    }
+                }
                 FIND if self.updates.is_none() => {
                     self.peers.clear();
                     SendMessageW(GetDlgItem(self.hwnd, LIST), LB_RESETCONTENT, 0, 0);
@@ -622,7 +640,7 @@ pub fn run() {
         let w = CreateWindowExW(
             0,
             cls.as_ptr(),
-            wide("TideDesk Keyboard Share (Rust preview)").as_ptr(),
+            wide("TideDesk Keyboard Share (QUIC preview)").as_ptr(),
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

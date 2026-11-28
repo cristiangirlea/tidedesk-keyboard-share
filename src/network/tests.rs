@@ -10,8 +10,7 @@ impl Output for Recorder {
     }
 }
 fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
-    let (config, cert) = config_server()?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let (listener, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
     let p = Peer {
         name: "Test".into(),
         addr: listener.local_addr()?,
@@ -25,8 +24,7 @@ fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
     let mut output = records.clone();
     let rx = thread::spawn(move || {
         server(
-            listener.accept().unwrap().0,
-            config,
+            quic::accept(listener, &cancel2)?,
             &tx,
             &cancel2,
             &mut output,
@@ -123,24 +121,24 @@ fn offers_are_bounded() {
 }
 #[test]
 fn loopback_rtt() -> Result<()> {
-    let (config, cert) = config_server()?;
-    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let (ep, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
     let p = Peer {
         name: String::new(),
-        addr: l.local_addr()?,
+        addr: ep.local_addr()?,
         cert,
     };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c = cancel.clone();
     let t = thread::spawn(move || -> Result<()> {
-        let tcp = l.accept()?.0;
-        socket(&tcp)?;
-        let mut s = StreamOwned::new(ServerConnection::new(config)?, tcp);
+        let mut s = quic::accept(ep, &c)?;
         for _ in 0..2100 {
             read::<5>(&mut s)?;
             send(&mut s, &[1])?;
         }
+        let _ = read::<1>(&mut s);
         Ok(())
     });
-    let mut s = client_stream(&p)?;
+    let mut s = quic::dial(&p, &cancel)?;
     let mut times = Vec::new();
     for i in 0..2100 {
         let start = Instant::now();
@@ -152,8 +150,9 @@ fn loopback_rtt() -> Result<()> {
     }
     times.sort_by(|a, b| a.total_cmp(b));
     println!(
-        "2000 loopback TLS RTTs, median {:.3} ms, p95 {:.3} ms, p99 {:.3} ms",
+        "2000 loopback QUIC RTTs, median {:.3} ms, p95 {:.3} ms, p99 {:.3} ms",
         times[999], times[1899], times[1979]
     );
+    drop(s);
     t.join().unwrap()
 }
