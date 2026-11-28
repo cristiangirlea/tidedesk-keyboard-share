@@ -77,7 +77,7 @@ pub(super) fn run() -> Result<()> {
     unsafe { tks_host_open() };
     if unsafe { tks_host_access() } == 0 {
         message(
-            "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Accessibility to switch input.",
+            "In Privacy & Security, allow TideDesk Keyboard Share under Device Control and Data Access (Accessibility on older Macs).",
         );
     }
     loop {

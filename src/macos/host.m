@@ -191,12 +191,9 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
                            kCGEventTapOptionDefault, mask, capture,
                            (__bridge void *)self);
     if (!tap) {
-      NSDictionary *options =
-          @{(__bridge NSString *)kAXTrustedCheckOptionPrompt : @YES};
-      AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-      self.status.stringValue =
-          @"Allow TideDesk Keyboard Share in Privacy & Security → "
-          @"Accessibility, then try sharing again.";
+      self.status.stringValue = AXIsProcessTrusted()
+          ? @"macOS allowed control, but input capture could not start. Return to your unlocked desktop and retry."
+          : @"Enable this copy of TideDesk Keyboard Share in Privacy & Security → Device Control and Data Access (Accessibility on older Macs).";
       return;
     }
     source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
