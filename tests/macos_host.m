@@ -56,6 +56,9 @@ int main(int argc, char **argv){
             CFRelease(f12);
         }
         if (argc == 2 && strcmp(argv[1], "--live-tap") == 0) checkRepeatedCapture(host);
+        host->active = 0;
+        [host advertise];
+        assert(host->action == 1 && host->active == 0);
         CFRelease(key);CFRelease(pointer);
         puts("Keyboard only, mouse only, both, local pass-through, and F12 release passed.");
     }

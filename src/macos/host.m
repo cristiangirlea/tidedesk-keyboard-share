@@ -208,6 +208,7 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
   }
+  [self.window makeFirstResponder:nil];
   active = i;
   CGEventTapEnable(tap, true);
   NSArray *labels = @[ @"", @"keyboard", @"mouse", @"keyboard and mouse" ];
@@ -306,7 +307,7 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
   [self toggle:self.selected];
 }
 - (void)advertise {
-  [self local];
+  [self.window makeFirstResponder:nil];
   action = 1;
 }
 - (void)suspend:(NSNotification *)note {
@@ -387,6 +388,7 @@ void tks_host_open(void) {
   [controller reload];
   [controller.window center];
   [controller.window makeKeyAndOrderFront:nil];
+  [controller.window makeFirstResponder:nil];
 }
 void tks_host_message(const char *s) {
   if (controller->active < 0)
@@ -442,6 +444,7 @@ void tks_host_peer(int i, const char *s, unsigned char grant, void *q) {
   [controller reload];
   [controller.computers selectItemWithTitle:name];
   [controller selectPeer];
+  [controller.window makeFirstResponder:nil];
   controller.status.stringValue =
       @"Paired. Choose Switch input or use the shortcut. F12 returns here.";
 }
