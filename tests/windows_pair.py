@@ -89,7 +89,36 @@ def switch(host, slot, expected):
     wait(lambda: expected in label(host), f"Switch to slot {slot} failed")
 
 
+def check_shortcut_conflict():
+    modifiers = win32con.MOD_CONTROL | win32con.MOD_ALT
+    owns_slot_one = user.RegisterHotKey(None, 7201, modifiers, ord("1"))
+    if not owns_slot_one and ctypes.get_last_error() != 1409:  # ERROR_HOTKEY_ALREADY_REGISTERED
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        host = launch()
+        peer = launch("Receiver-B")
+        pair(host, peer, 2, with_mouse=True)
+        assert "Ctrl+Alt+1" not in label(host, 112)
+        click(peer, 108)
+        wait(lambda: "Ctrl+Alt+2" not in label(host, 112), "Disconnected shortcut stayed assigned")
+
+        click(host, 102)
+        wait(lambda: "Visible for" in label(host), "Host failed to advertise")
+        assert not user.RegisterHotKey(None, 7202, modifiers, ord("2")), "Pending shortcut was not reserved"
+        click(host, 108)
+        wait(lambda: win32gui.IsWindowEnabled(child(host, 102)), "Host did not stop")
+        assert user.RegisterHotKey(None, 7202, modifiers, ord("2")), "Cancelled pairing kept the shortcut"
+        user.UnregisterHotKey(None, 7202)
+    finally:
+        if owns_slot_one:
+            user.UnregisterHotKey(None, 7201)
+
+
 try:
+    if "--shortcut-conflict" in sys.argv:
+        check_shortcut_conflict()
+        print("Paired with slot 2 while another app owned slot 1; cancellation released the reservation.")
+        sys.exit(0)
     sender = launch()
     receiver = launch("Receiver-A")
     second = launch("Receiver-B")
