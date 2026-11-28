@@ -2,9 +2,18 @@
 
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
-[Download the Windows keyboard and mouse preview](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-preview.1). This build uses Rust and connects directly over the LAN.
+### Rust preview downloads
 
-On Ubuntu Wayland, the Rust receiver uses the desktop permission dialog for the selected keyboard and mouse. Launch it from the applications menu, choose devices and a visible host, then compare the pairing code on both computers. Select **Disconnect** on Ubuntu to end the session. Build the Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh packaging/native-linux.sh`.
+| Computer | Package | Supported role |
+| --- | --- | --- |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-preview.1) | Host or receiver |
+| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-linux-preview.2) | Receiver |
+| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.4-preview.1.pkg) | Receiver |
+| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.4-preview.1.pkg) | Receiver |
+
+On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
+
+Build the Rust Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh packaging/native-linux.sh`. Build either Mac package with Rust, Xcode, Python 3, the appropriate Rust target and `sh packaging/native-macos.sh arm64` or `sh packaging/native-macos.sh amd64`.
 
 [Download the earlier Java preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
 

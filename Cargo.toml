@@ -26,3 +26,6 @@ incremental = false
 strip = true
 lto = "thin"
 codegen-units = 1
+
+[build-dependencies]
+cc = "1"

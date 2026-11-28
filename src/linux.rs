@@ -58,6 +58,7 @@ pub fn run() -> Result<()> {
         "Keyboard and mouse" => Mode(3),
         _ => anyhow::bail!("Unknown selection"),
     };
+    let mut output = LinuxOutput::open(mode)?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
     if share::search(&tx, &cancel).is_err() {
@@ -105,7 +106,6 @@ pub fn run() -> Result<()> {
         .into_iter()
         .find(|p| p.addr.to_string() == addr)
         .context("Select a host")?;
-    let mut output = LinuxOutput::open(mode)?;
     thread::scope(|scope| -> Result<()> {
         let worker = scope.spawn(|| share::connect(&peer, mode, &tx, &cancel, &mut output));
         let mut status = None;

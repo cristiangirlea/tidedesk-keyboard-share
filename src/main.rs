@@ -15,7 +15,13 @@ fn main() {
         std::process::exit(1);
     }
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+fn main() {
+    macos::main()
+}
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("This native preview currently supports Windows.");
 }

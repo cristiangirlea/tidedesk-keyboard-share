@@ -711,6 +711,7 @@ name = "tidedesk-keyboard-share"
 version = "0.3.4"
 dependencies = [
  "anyhow",
+ "cc",
  "if-addrs",
  "tidedesk-input-share",
  "windows-sys 0.59.0",

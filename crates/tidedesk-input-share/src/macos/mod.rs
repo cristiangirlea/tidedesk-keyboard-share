@@ -20,11 +20,15 @@ pub struct MacOutput {
 }
 impl MacOutput {
     /// Call after the user chooses to receive input.
-    pub fn open() -> Result<Self> {
+    pub fn request_access() -> Result<()> {
         ensure!(
             unsafe { CGPreflightPostEventAccess() || CGRequestPostEventAccess() },
             "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Accessibility, then reconnect."
         );
+        Ok(())
+    }
+    pub fn open() -> Result<Self> {
+        Self::request_access()?;
         Ok(Self {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState)
                 .map_err(|()| anyhow!("macOS input source unavailable"))?,
