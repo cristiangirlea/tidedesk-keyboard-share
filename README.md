@@ -10,10 +10,10 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 | Computer | Package | Supported role |
 | --- | --- | --- |
-| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.7-preview.1) | Host or receiver |
-| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.7-preview.1) | Receiver |
-| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.7-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.7-preview.1.pkg) | Receiver |
-| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.7-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.7-preview.1.pkg) | Receiver |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Host or receiver |
+| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Receiver |
+| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.8-preview.1.pkg) | Receiver |
+| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
 
 On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
@@ -45,7 +45,7 @@ In the 0.3.8 Windows app, open **Settings** on the host and select a paired comp
 
 Saved preferences identify a computer by its displayed name and local address. Pair again if the address changes. Each connection requires a new code comparison, and settings can enable only the devices approved for that connection. **Forget** removes the saved profile and disconnects that computer if it is online.
 
-Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. The older previews linked above use the previous protocol.
+Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Install 0.3.8 on every computer in a session.
 
 ## Share from a Windows host
 
