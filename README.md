@@ -2,11 +2,15 @@
 
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
+![Windows Connect screen with keyboard and mouse selection](docs/screenshots/windows-connect.png)
+
+[See the Windows hosting screen](docs/screenshots/windows-host.png)
+
 ## Rust preview downloads
 
 | Computer | Package | Supported role |
 | --- | --- | --- |
-| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.5-preview.1) | Host or receiver |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.6-preview.1) | Host or receiver |
 | Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-linux-preview.2) | Receiver |
 | Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.4-preview.1.pkg) | Receiver |
 | Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.4-mac-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.4-preview.1.pkg) | Receiver |

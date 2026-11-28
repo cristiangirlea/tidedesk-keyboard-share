@@ -22,6 +22,8 @@ use windows_sys::Win32::{
 };
 
 mod capture;
+mod layout;
+mod theme;
 struct Device {
     input: mpsc::SyncSender<Input>,
     updates: mpsc::Receiver<Notice>,
@@ -50,6 +52,10 @@ struct App {
     font: HFONT,
     heading: HFONT,
     background: HBRUSH,
+    sidebar: HBRUSH,
+    panel: HBRUSH,
+    host_page: bool,
+    stage: Option<layout::Stage>,
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 fn wide(s: &str) -> Vec<u16> {
@@ -68,10 +74,10 @@ const STATUS: i32 = 110;
 const CODE: i32 = 111;
 const PAD: i32 = 112;
 const LAN: i32 = 113;
-// Native COLORREF equivalents of TideDesk UI's BG, TEXT and ACCENT.
-const BACKGROUND: u32 = 0x0022150d;
-const TEXT: u32 = 0x00f6ede6;
-const ACCENT: u32 = 0x00b0c333;
+const SECTION: i32 = 114;
+const NAV_HOST: i32 = 115;
+const NAV_CONNECT: i32 = 116;
+use theme::{BACKGROUND, MUTED, PANEL, SIDEBAR, TEXT};
 #[allow(clippy::too_many_arguments)] // Mirrors the Win32 control placement and styles.
 unsafe fn control(
     w: HWND,
@@ -127,157 +133,91 @@ impl App {
             };
             let font = make_font(-17, 400);
             let heading = make_font(-27, 600);
-            control(
-                hwnd,
-                1,
-                "STATIC",
-                "TideDesk Keyboard Share",
-                22,
-                14,
-                495,
-                39,
-                0,
-                heading,
-            );
+            control(hwnd, 1, "STATIC", "TideDesk", 52, 24, 130, 28, 0, font);
+            control(hwnd, 2, "STATIC", "", 226, 32, 500, 42, 0, heading);
             control(
                 hwnd,
                 STATUS,
                 "STATIC",
-                "Host on the PC with the keyboard. Search hosts on the laptop.",
-                22,
-                58,
-                493,
-                49,
+                "Choose the input devices to receive, then search for the computer they are connected to.",
+                248,
+                110,
+                460,
+                60,
                 0,
                 font,
             );
+            control(hwnd, SECTION, "STATIC", "", 248, 177, 460, 23, 0, font);
             control(
                 hwnd,
-                FIND,
-                "BUTTON",
-                "Search hosts",
+                3,
+                "STATIC",
+                "Keyboard Share",
+                24,
+                414,
+                140,
                 22,
-                113,
-                165,
-                34,
-                WS_TABSTOP,
+                0,
                 font,
             );
-            control(
-                hwnd,
-                VISIBLE,
-                "BUTTON",
-                "Host a device",
-                197,
-                113,
-                200,
-                34,
-                WS_TABSTOP,
-                font,
-            );
+            control(hwnd, 4, "STATIC", "Free preview", 24, 440, 140, 23, 0, font);
+            // Create controls in their keyboard-navigation order. Layout positions
+            // only the controls needed for the current stage of pairing.
+            let button = |id, title, style| {
+                control(
+                    hwnd,
+                    id,
+                    "BUTTON",
+                    title,
+                    0,
+                    0,
+                    1,
+                    1,
+                    WS_TABSTOP
+                        | if style == 0 {
+                            BS_OWNERDRAW as u32
+                        } else {
+                            style
+                        },
+                    font,
+                )
+            };
+            let host_tab = button(NAV_HOST, "This computer", 0);
+            let connect_tab = button(NAV_CONNECT, "Connect", 0);
+            MoveWindow(host_tab, 12, 78, 171, 39, 0);
+            MoveWindow(connect_tab, 12, 122, 171, 39, 0);
+            button(FIND, "Search hosts", 0);
+            button(VISIBLE, "Host a device", 0);
             control(
                 hwnd,
                 LIST,
                 "LISTBOX",
                 "",
-                22,
-                158,
-                485,
-                81,
+                0,
+                0,
+                1,
+                1,
                 WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY as u32,
                 font,
             );
-            control(
-                hwnd,
-                KEY,
-                "BUTTON",
-                "Keyboard",
-                22,
-                249,
-                120,
-                30,
-                BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-                font,
-            );
-            control(
-                hwnd,
-                MOUSE,
-                "BUTTON",
-                "Mouse",
-                151,
-                249,
-                100,
-                30,
-                BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-                font,
-            );
+            for (id, title) in [(KEY, "Keyboard"), (MOUSE, "Mouse")] {
+                let checkbox = button(id, title, BS_AUTOCHECKBOX as u32);
+                // Classic checkboxes honor WM_CTLCOLORSTATIC for dark-panel text.
+                windows_sys::Win32::UI::Controls::SetWindowTheme(
+                    checkbox,
+                    wide("").as_ptr(),
+                    wide("").as_ptr(),
+                );
+            }
             SendMessageW(GetDlgItem(hwnd, KEY), BM_SETCHECK, 1, 0);
-            control(
-                hwnd,
-                PAIR,
-                "BUTTON",
-                "Pair selected PC",
-                324,
-                245,
-                183,
-                35,
-                WS_TABSTOP,
-                font,
-            );
-            control(hwnd, CODE, "STATIC", "", 22, 292, 206, 39, 0, heading);
-            control(
-                hwnd,
-                CONFIRM,
-                "BUTTON",
-                "Codes match",
-                244,
-                292,
-                135,
-                35,
-                WS_TABSTOP,
-                font,
-            );
-            control(
-                hwnd, STOP, "BUTTON", "Stop", 389, 292, 118, 35, WS_TABSTOP, font,
-            );
-            control(
-                hwnd,
-                ROUTE,
-                "BUTTON",
-                "Start sharing",
-                22,
-                342,
-                190,
-                35,
-                WS_TABSTOP,
-                font,
-            );
-            control(
-                hwnd,
-                LAN,
-                "BUTTON",
-                "Allow this LAN...",
-                244,
-                342,
-                177,
-                35,
-                WS_TABSTOP,
-                font,
-            );
-            let pad = control(
-                hwnd,
-                PAD,
-                "STATIC",
-                "Connected devices and their shortcuts appear here.",
-                22,
-                393,
-                485,
-                134,
-                0,
-                font,
-            );
-            let _ = pad;
-            let s = Self {
+            button(PAIR, "Pair selected PC", 0);
+            control(hwnd, CODE, "STATIC", "", 0, 0, 1, 1, 0, heading);
+            button(CONFIRM, "Codes match", 0);
+            button(STOP, "Stop", 0);
+            button(ROUTE, "Start sharing", 0);
+            button(LAN, "Allow this LAN...", 0);
+            control(hwnd, PAD, "STATIC", "", 0, 0, 1, 1, 0, font);
+            let mut s = Self {
                 hwnd,
                 peers: vec![],
                 updates: None,
@@ -297,6 +237,10 @@ impl App {
                 font,
                 heading,
                 background: CreateSolidBrush(BACKGROUND),
+                sidebar: CreateSolidBrush(SIDEBAR),
+                panel: CreateSolidBrush(PANEL),
+                host_page: false,
+                stage: None,
             };
             s.refresh();
             s
@@ -312,10 +256,14 @@ impl App {
             EnableWindow(GetDlgItem(self.hwnd, id), b as i32);
         }
     }
-    fn refresh(&self) {
+    fn refresh(&mut self) {
+        layout::update(self);
         let busy = self.updates.is_some();
         for id in [FIND, VISIBLE, KEY, MOUSE] {
             self.enabled(id, !busy);
+        }
+        for id in [NAV_HOST, NAV_CONNECT] {
+            self.enabled(id, !busy && self.slots.iter().all(Option::is_none));
         }
         self.enabled(PAIR, !busy && !self.peers.is_empty());
         self.enabled(CONFIRM, self.choice.is_some());
@@ -558,6 +506,17 @@ impl App {
                         self.text(STATUS, &e.to_string())
                     }
                 }
+                NAV_CONNECT | NAV_HOST
+                    if self.updates.is_none() && self.slots.iter().all(Option::is_none) =>
+                {
+                    self.host_page = id == NAV_HOST;
+                    self.stage = None;
+                    self.text(STATUS, if self.host_page {
+                        "Choose Host a device, then search for this PC from the computer you want to control."
+                    } else {
+                        "Choose the input devices to receive, then search for the computer they are connected to."
+                    });
+                }
                 FIND if self.updates.is_none() => {
                     self.peers.clear();
                     SendMessageW(GetDlgItem(self.hwnd, LIST), LB_RESETCONTENT, 0, 0);
@@ -646,22 +605,33 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
             let s = app.as_mut()?;
             match msg {
                 WM_ERASEBKGND => {
-                    let mut rect = zeroed();
-                    GetClientRect(w, &mut rect);
-                    FillRect(p as HDC, &rect, s.background);
+                    theme::paint(s, p as HDC);
                     Some(1)
                 }
-                WM_CTLCOLORSTATIC => {
-                    SetBkColor(p as HDC, BACKGROUND);
+                WM_DRAWITEM => {
+                    theme::button(
+                        s,
+                        &*(l as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT),
+                    );
+                    Some(1)
+                }
+                WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
+                    let id = GetDlgCtrlID(l as HWND);
+                    let (color, brush) = match id {
+                        1 => (SIDEBAR, s.sidebar),
+                        2 => (BACKGROUND, s.background),
+                        _ => (PANEL, s.panel),
+                    };
+                    SetBkColor(p as HDC, color);
                     SetTextColor(
                         p as HDC,
-                        if GetDlgCtrlID(l as HWND) == 1 {
-                            ACCENT
+                        if matches!(id, STATUS | SECTION | 3) {
+                            MUTED
                         } else {
                             TEXT
                         },
                     );
-                    Some(s.background as isize)
+                    Some(brush as isize)
                 }
                 WM_COMMAND if (p >> 16) == 0 => {
                     s.action((p & 65535) as i32);
@@ -698,17 +668,18 @@ pub fn run() {
         wc.lpfnWndProc = Some(proc);
         wc.lpszClassName = cls.as_ptr();
         wc.hbrBackground = GetStockObject(WHITE_BRUSH) as HBRUSH;
+        wc.hIcon = LoadIconW(instance, std::ptr::without_provenance(1));
         wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
         RegisterClassW(&wc);
         let w = CreateWindowExW(
             0,
             cls.as_ptr(),
-            wide("TideDesk Keyboard Share (QUIC preview)").as_ptr(),
+            wide("TideDesk Keyboard Share").as_ptr(),
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            548,
-            590,
+            790,
+            520,
             null_mut(),
             null_mut(),
             instance,
@@ -735,6 +706,8 @@ pub fn run() {
                 DeleteObject(s.font);
                 DeleteObject(s.heading);
                 DeleteObject(s.background);
+                DeleteObject(s.panel);
+                DeleteObject(s.sidebar);
             }
         });
     }
