@@ -123,7 +123,7 @@ impl Output for MacOutput {
                     0,
                 )
             }
-            Input::Idle | Input::Release => return Ok(()),
+            Input::Idle | Input::Release | Input::Activate => return Ok(()),
         }
         .map_err(|()| anyhow!("macOS could not create the requested input event"))?;
         event.post(CGEventTapLocation::HID);

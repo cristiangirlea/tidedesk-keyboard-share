@@ -246,6 +246,7 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
   }
   [self.window makeFirstResponder:nil];
   active = i;
+  tks_host_input(queues[i], 5, 0, 0);
   CGEventTapEnable(tap, true);
   NSArray *labels = @[ @"", @"keyboard", @"mouse", @"keyboard and mouse" ];
   self.status.stringValue =

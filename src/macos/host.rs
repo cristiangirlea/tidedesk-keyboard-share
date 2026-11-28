@@ -36,6 +36,7 @@ extern "C" fn tks_host_input(ctx: *const c_void, kind: i32, a: i32, b: i32) -> b
     }
     let event = match kind {
         0 => Input::Release,
+        5 => Input::Activate,
         1 => match net::macos::scan_code(a as u16) {
             Some(scan) => Input::Key(scan, b != 0),
             None => return false,

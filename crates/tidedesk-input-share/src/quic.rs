@@ -32,7 +32,7 @@ pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
             vec![cert.clone()],
             PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der()).into(),
         )?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![b"tidedesk-input/6".to_vec(), ALPN.to_vec()];
     let mut conf = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     conf.transport_config(transport());
     conf.max_incoming(8);
@@ -74,6 +74,13 @@ impl Wire {
     }
     pub(super) fn remote_ip(&self) -> std::net::IpAddr {
         self.conn.remote_address().ip()
+    }
+    pub(super) fn reports_route(&self) -> bool {
+        self.conn
+            .handshake_data()
+            .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+            .and_then(|data| data.protocol)
+            .is_some_and(|p| p == b"tidedesk-input/6")
     }
     pub(super) fn binding(&self) -> Result<[u8; 32]> {
         let mut key = [0; 32];
@@ -156,7 +163,7 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
     let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_root_certificates(roots)
         .with_no_client_auth();
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![b"tidedesk-input/6".to_vec(), ALPN.to_vec()];
     let mut cfg = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     cfg.transport_config(transport());
     let (ep, pending) = {

@@ -366,6 +366,7 @@ impl App {
                 Ok(h) => {
                     self.hooks = Some(h);
                     self.active = true;
+                    self.emit(Input::Activate);
                     self.text(
                         STATUS,
                         &format!(

@@ -73,6 +73,7 @@ pub enum Notice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Idle,
+    Activate,
     Release,
     Key(u16, bool),
     Move(i16, i16),
@@ -83,6 +84,7 @@ impl Input {
     fn encode(self) -> [u8; 5] {
         let (kind, a, b) = match self {
             Self::Idle => (0, 0, 0),
+            Self::Activate => (6, 0, 0),
             Self::Release => (1, 0, 0),
             Self::Key(k, d) => (2, k, d as u16),
             Self::Move(x, y) => (3, x as u16, y as u16),
@@ -98,6 +100,7 @@ impl Input {
         let b = u16::from_be_bytes([buf[3], buf[4]]);
         Ok(match buf[0] {
             0 if a == 0 && b == 0 => Self::Idle,
+            6 if a == 0 && b == 0 => Self::Activate,
             1 if a == 0 && b == 0 => Self::Release,
             2 if mode.keys() && b <= 1 && (1..=0x7f).contains(&(a & 255)) && (a >> 8) <= 1 => {
                 Self::Key(a, b == 1)
@@ -110,6 +113,7 @@ impl Input {
     }
 }
 pub trait Output {
+    fn route_changed(&mut self, _active: bool) {}
     fn apply(&mut self, event: Input) -> Result<()>;
 
     /// Deliver an ordered run of relative movements already available on the wire.
@@ -412,6 +416,7 @@ fn receive_stream(
                     movements.clear();
                 }
                 match event {
+                    Input::Activate => out.route_changed(true),
                     Input::Release => {
                         for k in keys.clone() {
                             out.apply(Input::Key(k, false))?;
@@ -421,6 +426,7 @@ fn receive_stream(
                             out.apply(Input::Button(b, false))?;
                             buttons.remove(&b);
                         }
+                        out.route_changed(false);
                     }
                     Input::Key(k, true) => {
                         keys.insert(k);
@@ -570,8 +576,9 @@ fn send_inputs(
     approve(&mut s, tx, cancel, code, mode)?;
     s.limit = IO;
     tx.send(Notice::Live(mode))?;
+    let reports_route = s.reports_route();
     let (reader, writer) = s.halves();
-    stream_events(reader, writer, events, tx, cancel)
+    stream_events(reader, writer, events, tx, cancel, reports_route)
 }
 const BATCH: usize = 32;
 
@@ -581,7 +588,15 @@ fn stream_events(
     events: Receiver<Input>,
     tx: &Sender<Notice>,
     cancel: &Cancel,
+    reports_route: bool,
 ) -> Result<()> {
+    let encode = |event: Input| {
+        if event == Input::Activate && !reports_route {
+            Input::Idle.encode()
+        } else {
+            event.encode()
+        }
+    };
     // Cap unacknowledged batches while allowing fresh motion to travel during a round trip.
     let (pending, batches) = mpsc::sync_channel(4);
     thread::scope(|scope| {
@@ -597,13 +612,13 @@ fn stream_events(
                 // Send queued events together. Waiting for one round trip per movement
                 // can otherwise fill the host queue on a high-polling-rate mouse.
                 let mut bytes = [0u8; BATCH * 5];
-                bytes[..5].copy_from_slice(&event.encode());
+                bytes[..5].copy_from_slice(&encode(event));
                 let mut count = 1;
                 while count < BATCH {
                     let Ok(next) = events.try_recv() else {
                         break;
                     };
-                    bytes[count * 5..(count + 1) * 5].copy_from_slice(&next.encode());
+                    bytes[count * 5..(count + 1) * 5].copy_from_slice(&encode(next));
                     count += 1;
                 }
                 let started = Instant::now();

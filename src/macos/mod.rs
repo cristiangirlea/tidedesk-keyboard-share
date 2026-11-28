@@ -25,7 +25,8 @@ unsafe extern "C" {
     fn tks_free(p: *mut c_char);
     fn tks_confirm(code: *const c_char, message: *const c_char) -> i32;
     fn tks_error(message: *const c_char);
-    fn tks_status(message: *const c_char);
+    fn tks_status(message: *const c_char, state: i32);
+    fn tks_menu_action() -> i32;
     fn tks_closed() -> i32;
 }
 fn string(s: &str) -> CString {
@@ -66,6 +67,44 @@ fn run() -> Result<()> {
         Some(0) => {}
         _ => return Ok(()),
     }
+    loop {
+        let result = receive_once();
+        if let Err(err) = result {
+            unsafe { tks_error(string(&format!("{err:#}")).as_ptr()) };
+        }
+        unsafe { tks_status(string("Disconnected").as_ptr(), 0) };
+        loop {
+            unsafe { tks_closed() };
+            match unsafe { tks_menu_action() } {
+                1 => break,
+                2 => return Ok(()),
+                _ => thread::sleep(Duration::from_millis(30)),
+            }
+        }
+    }
+}
+struct ReceiverOutput {
+    output: MacOutput,
+    route: mpsc::Sender<bool>,
+    active: bool,
+}
+impl share::Output for ReceiverOutput {
+    fn route_changed(&mut self, active: bool) {
+        if self.active != active {
+            self.active = active;
+            let _ = self.route.send(active);
+        }
+    }
+    fn apply(&mut self, input: share::Input) -> Result<()> {
+        self.route_changed(true);
+        self.output.apply(input)
+    }
+    fn apply_moves(&mut self, moves: &[(i16, i16)]) -> Result<()> {
+        self.route_changed(true);
+        self.output.apply_moves(moves)
+    }
+}
+fn receive_once() -> Result<()> {
     let modes = ["Keyboard and mouse", "Keyboard", "Mouse"].map(str::to_owned);
     let Some(i) = choose(
         "Receive on this Mac",
@@ -116,8 +155,15 @@ fn run() -> Result<()> {
     };
     let peer = &peers[i];
     thread::scope(|scope| -> Result<()> {
-        let worker =
-            scope.spawn(|| share::connect(peer, mode, &tx, &cancel, &mut MacOutput::open()?));
+        let (routes, states) = mpsc::channel();
+        let worker = scope.spawn(|| {
+            let mut output = ReceiverOutput {
+                output: MacOutput::open()?,
+                route: routes,
+                active: false,
+            };
+            share::connect(peer, mode, &tx, &cancel, &mut output)
+        });
         let mut stopped = false;
         while !worker.is_finished() {
             if let Ok(n) = rx.recv_timeout(Duration::from_millis(30)) {
@@ -138,11 +184,25 @@ fn run() -> Result<()> {
                         }
                     }
                     Notice::Live(_) => {
-                        let msg = format!("Receiving {} from {}.", mode.label(), peer.addr.ip());
-                        unsafe { tks_status(string(&msg).as_ptr()) };
+                        let msg = format!(
+                            "Connected to {}. Waiting for the host to switch.",
+                            peer.addr.ip()
+                        );
+                        unsafe { tks_status(string(&msg).as_ptr(), 1) };
                     }
                     _ => {}
                 }
+            }
+            for active in states.try_iter() {
+                let msg = if active {
+                    format!("Receiving {} from {}.", mode.label(), peer.addr.ip())
+                } else {
+                    format!(
+                        "Connected to {}. Input is local on the host.",
+                        peer.addr.ip()
+                    )
+                };
+                unsafe { tks_status(string(&msg).as_ptr(), if active { 2 } else { 1 }) };
             }
             if unsafe { tks_closed() } != 0 {
                 stopped = true;
