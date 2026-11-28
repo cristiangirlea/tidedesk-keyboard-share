@@ -31,10 +31,10 @@ deps=$(cd "$stage" && dpkg-shlibdeps -O -e"$root/usr/bin/tidedesk-keyboard-share
 test -n "$deps"
 cat > "$root/DEBIAN/control" <<EOF
 Package: tidedesk-keyboard-share
-Version: $version~preview2
+Version: $version~preview1
 Architecture: $arch
 Maintainer: TideDesk <support@tidedesk.app>
 Depends: $deps, zenity, xdg-desktop-portal
 Description: Receive a paired computer's keyboard and mouse on the local network
 EOF
-dpkg-deb --root-owner-group --build "$root" "dist/tidedesk-keyboard-share_${version}~preview2_${arch}.deb"
+dpkg-deb --root-owner-group --build "$root" "dist/tidedesk-keyboard-share_${version}~preview1_${arch}.deb"
