@@ -113,6 +113,75 @@ fn second_report_reaches_receiver_before_first_ack() -> Result<()> {
 }
 
 #[test]
+fn receive_batches_only_adjacent_complete_moves() {
+    struct Fragments {
+        reads: std::collections::VecDeque<Vec<u8>>,
+        acks: Vec<u8>,
+    }
+    impl Read for Fragments {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(bytes) = self.reads.pop_front() else {
+                return Ok(0);
+            };
+            buf[..bytes.len()].copy_from_slice(&bytes);
+            Ok(bytes.len())
+        }
+    }
+    impl Write for Fragments {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.acks.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    #[derive(Default)]
+    struct Groups(Vec<Vec<Input>>);
+    impl Output for Groups {
+        fn apply(&mut self, event: Input) -> Result<()> {
+            self.0.push(vec![event]);
+            Ok(())
+        }
+        fn apply_moves(&mut self, moves: &[(i16, i16)]) -> Result<()> {
+            self.0
+                .push(moves.iter().map(|&(x, y)| Input::Move(x, y)).collect());
+            Ok(())
+        }
+    }
+    let events = [
+        Input::Move(1, 2),
+        Input::Move(-3, 4),
+        Input::Button(0, true),
+        Input::Move(9, -1),
+        Input::Button(0, false),
+    ];
+    let wire: Vec<_> = events.iter().flat_map(|e| e.encode()).collect();
+    let mut stream = Fragments {
+        reads: [
+            wire[..2].to_vec(),
+            wire[2..13].to_vec(),
+            wire[13..].to_vec(),
+        ]
+        .into(),
+        acks: vec![],
+    };
+    let mut groups = Groups::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    assert!(receive_stream(&mut stream, Mode(2), &cancel, &mut groups).is_err());
+    assert_eq!(
+        groups.0,
+        [
+            events[..2].to_vec(),
+            vec![events[2]],
+            vec![events[3]],
+            vec![events[4]]
+        ]
+    );
+    assert_eq!(stream.acks, [1; 5]);
+}
+
+#[test]
 fn burst_preserves_every_move_and_button_boundary() -> Result<()> {
     let mut burst = vec![Input::Button(0, true)];
     burst.extend((0..250).map(|i| Input::Move(i, -i)));

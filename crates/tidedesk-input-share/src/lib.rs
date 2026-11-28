@@ -107,6 +107,14 @@ impl Input {
 }
 pub trait Output {
     fn apply(&mut self, event: Input) -> Result<()>;
+
+    /// Deliver an ordered run of relative movements already available on the wire.
+    fn apply_moves(&mut self, movements: &[(i16, i16)]) -> Result<()> {
+        for &(x, y) in movements {
+            self.apply(Input::Move(x, y))?;
+        }
+        Ok(())
+    }
 }
 fn check(cancel: &Cancel) -> Result<()> {
     ensure!(!cancel.load(Ordering::Acquire), "Stopped");
@@ -330,44 +338,69 @@ fn receive_stream(
     let mut keys = BTreeSet::new();
     let mut buttons = BTreeSet::new();
     let mut result = (|| -> Result<()> {
+        let mut frames = [0u8; BATCH * 5];
+        let mut partial = 0;
+        let mut movements = Vec::with_capacity(BATCH);
         loop {
             check(cancel)?;
-            let event = Input::decode(read(s)?, mode)?;
-            match event {
-                Input::Release => {
-                    for k in keys.clone() {
-                        out.apply(Input::Key(k, false))?;
-                        keys.remove(&k);
-                    }
-                    for b in buttons.clone() {
-                        out.apply(Input::Button(b, false))?;
-                        buttons.remove(&b);
-                    }
+            let n = s.read(&mut frames[partial..])?;
+            ensure!(n > 0, "Receiver disconnected");
+            let bytes = partial + n;
+            let count = bytes / 5;
+            for frame in frames[..bytes].as_chunks::<5>().0 {
+                let event = Input::decode(*frame, mode)?;
+                if let Input::Move(x, y) = event {
+                    movements.push((x, y));
+                    continue;
                 }
-                Input::Key(k, true) => {
-                    keys.insert(k);
-                    out.apply(event)?;
+                if !movements.is_empty() {
+                    out.apply_moves(&movements)?;
+                    movements.clear();
                 }
-                Input::Key(k, false) => {
-                    if keys.contains(&k) {
+                match event {
+                    Input::Release => {
+                        for k in keys.clone() {
+                            out.apply(Input::Key(k, false))?;
+                            keys.remove(&k);
+                        }
+                        for b in buttons.clone() {
+                            out.apply(Input::Button(b, false))?;
+                            buttons.remove(&b);
+                        }
+                    }
+                    Input::Key(k, true) => {
+                        keys.insert(k);
                         out.apply(event)?;
-                        keys.remove(&k);
                     }
-                }
-                Input::Button(b, true) => {
-                    buttons.insert(b);
-                    out.apply(event)?;
-                }
-                Input::Button(b, false) => {
-                    if buttons.contains(&b) {
+                    Input::Key(k, false) => {
+                        if keys.contains(&k) {
+                            out.apply(event)?;
+                            keys.remove(&k);
+                        }
+                    }
+                    Input::Button(b, true) => {
+                        buttons.insert(b);
                         out.apply(event)?;
-                        buttons.remove(&b);
                     }
+                    Input::Button(b, false) => {
+                        if buttons.contains(&b) {
+                            out.apply(event)?;
+                            buttons.remove(&b);
+                        }
+                    }
+                    Input::Idle => {}
+                    _ => out.apply(event)?,
                 }
-                Input::Idle => {}
-                _ => out.apply(event)?,
             }
-            send(s, &[1])?;
+            if !movements.is_empty() {
+                out.apply_moves(&movements)?;
+                movements.clear();
+            }
+            if count > 0 {
+                send(s, &[1; BATCH][..count])?;
+            }
+            frames.copy_within(count * 5..bytes, 0);
+            partial = bytes % 5;
         }
     })();
     for e in keys

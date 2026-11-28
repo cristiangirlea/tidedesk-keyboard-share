@@ -21,15 +21,7 @@ impl Output for WindowsOutput {
                         ..zeroed()
                     };
                 }
-                Input::Move(x, y) => {
-                    input.r#type = INPUT_MOUSE;
-                    input.Anonymous.mi = MOUSEINPUT {
-                        dx: x as i32,
-                        dy: y as i32,
-                        dwFlags: MOUSEEVENTF_MOVE,
-                        ..zeroed()
-                    };
-                }
+                Input::Move(x, y) => return self.apply_moves(&[(x, y)]),
                 Input::Button(b, down) => {
                     input.r#type = INPUT_MOUSE;
                     input.Anonymous.mi.dwFlags = match (b, down) {
@@ -64,5 +56,28 @@ impl Output for WindowsOutput {
             }
             Ok(())
         }
+    }
+    fn apply_moves(&mut self, movements: &[(i16, i16)]) -> Result<()> {
+        // Keep every individual delta for Windows pointer acceleration.
+        let mut reports: [INPUT; super::BATCH] = unsafe { zeroed() };
+        for chunk in movements.chunks(reports.len()) {
+            for (report, &(x, y)) in reports.iter_mut().zip(chunk) {
+                report.r#type = INPUT_MOUSE;
+                report.Anonymous.mi = MOUSEINPUT {
+                    dx: i32::from(x),
+                    dy: i32::from(y),
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    dwExtraInfo: INPUT_TAG,
+                    ..unsafe { zeroed() }
+                };
+            }
+            let count = chunk.len() as u32;
+            let delivered =
+                unsafe { SendInput(count, reports.as_ptr(), size_of::<INPUT>() as i32) };
+            if delivered != count {
+                bail!("Windows delivered {delivered} of {count} mouse movements");
+            }
+        }
+        Ok(())
     }
 }
