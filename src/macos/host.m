@@ -81,6 +81,12 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
   NSInteger slot = host->active;
   if (slot < 0)
     return event;
+  if (type == (CGEventType)NSEventTypeSystemDefined) {
+    // Auxiliary keyboard buttons (including media keys) use system events.
+    if ((host->modes[slot] & 1) && [NSEvent eventWithCGEvent:event].subtype == NX_SUBTYPE_AUX_CONTROL_BUTTONS)
+      return NULL;
+    return event;
+  }
   int kind = 0, a = 0, b = 0;
   if (type == kCGEventKeyDown || type == kCGEventKeyUp ||
       type == kCGEventFlagsChanged) {
@@ -92,8 +98,9 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
       return NULL;
     }
     CGEventFlags flags = CGEventGetFlags(event);
-    if (type == kCGEventKeyDown && (flags & kCGEventFlagMaskControl) &&
-        (flags & kCGEventFlagMaskAlternate)) {
+    CGEventFlags chord = kCGEventFlagMaskControl | kCGEventFlagMaskAlternate;
+    CGEventFlags modifiers = chord | kCGEventFlagMaskCommand | kCGEventFlagMaskShift;
+    if (type == kCGEventKeyDown && (flags & modifiers) == chord) {
       for (int i = 0; i < slotCount; i++)
         if (host->queues[i] && host->digits[i] &&
             digitKey[host->digits[i]] == key) {
@@ -104,14 +111,15 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     }
     if (!(host->modes[slot] & 1))
       return event;
-    kind = 1;
-    a = key;
     b = type == kCGEventFlagsChanged ? modifierDown(key, flags)
                                      : type == kCGEventKeyDown;
     if (type == kCGEventFlagsChanged && key == kVK_CapsLock) {
       tks_host_input(host->queues[slot], 1, key, 1);
       b = 0;
     }
+    // A missing mapping or rejected enqueue must not execute the key locally.
+    tks_host_input(host->queues[slot], 1, key, b);
+    return NULL;
   } else {
     if (!(host->modes[slot] & 2))
       return event;
@@ -193,7 +201,8 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
         kCGEventOtherMouseDragged, kCGEventLeftMouseDown,
         kCGEventLeftMouseUp,       kCGEventRightMouseDown,
         kCGEventRightMouseUp,      kCGEventOtherMouseDown,
-        kCGEventOtherMouseUp,      kCGEventScrollWheel};
+        kCGEventOtherMouseUp,      kCGEventScrollWheel,
+        (CGEventType)NSEventTypeSystemDefined};
     for (unsigned j = 0; j < sizeof(events) / sizeof(*events); j++)
       mask |= CGEventMaskBit(events[j]);
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,

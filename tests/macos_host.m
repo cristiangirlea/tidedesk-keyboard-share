@@ -1,11 +1,12 @@
 #import "../src/macos/host.m"
 #import <assert.h>
 
+static bool acceptInput = true;
 static int lastKind, first, second, sends;
 bool tks_host_input(const void *context,int kind,int a,int b){
     assert(context);
     lastKind=kind;first=a;second=b;sends++;
-    return true;
+    return acceptInput;
 }
 
 static void check(TKSHost *host,CGEventRef event,CGEventType type,BOOL routed,int kind,int a,int b){
@@ -54,6 +55,20 @@ int main(int argc, char **argv){
             check(host,key,kCGEventKeyDown,false,0,0,0);
             check(host,pointer,kCGEventMouseMoved,false,0,0,0);
             CFRelease(f12);
+        }
+        for (unsigned mode = 1; mode <= 3; mode++) {
+            host->active = 0;
+            host->modes[0] = mode;
+            for (int accepted = 0; accepted <= 1; accepted++) {
+                acceptInput = accepted;
+                for (CGKeyCode code = 0; code < 128; code++) {
+                    if (code == kVK_F12) continue;
+                    CGEventSetIntegerValueField(key, kCGKeyboardEventKeycode, code);
+                    CGEventSetFlags(key, 0);
+                    check(host,key,kCGEventKeyDown,mode & 1,1,code,1);
+                    check(host,key,kCGEventKeyUp,mode & 1,1,code,0);
+                }
+            }
         }
         if (argc == 2 && strcmp(argv[1], "--live-tap") == 0) checkRepeatedCapture(host);
         host->active = 0;
