@@ -500,19 +500,6 @@ impl App {
                 }
                 Notice::Live(mode) => {
                     if let Some(i) = self.joining.take() {
-                        let registered = unsafe {
-                            RegisterHotKey(
-                                self.hwnd,
-                                i as i32 + 1,
-                                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                                0x31 + i as u32,
-                            )
-                        };
-                        if registered == 0 {
-                            self.cancel.store(true, Ordering::Release);
-                            self.text(STATUS,"Shortcut already in use. Disconnect the conflicting shortcut and retry.");
-                            continue;
-                        }
                         self.pending = None;
                         self.local();
                         self.slots[i] = Some(Device {
@@ -547,7 +534,11 @@ impl App {
                 }
                 Notice::End(s) => {
                     self.local();
-                    self.joining = None;
+                    if let Some(i) = self.joining.take() {
+                        unsafe {
+                            UnregisterHotKey(self.hwnd, i as i32 + 1);
+                        }
+                    }
                     self.live = false;
                     self.choice = None;
                     self.events = None;
@@ -574,7 +565,17 @@ impl App {
                     self.begin(network::search);
                 }
                 VISIBLE if self.updates.is_none() => {
-                    let Some(i) = self.slots.iter().position(Option::is_none) else {
+                    // Reserve the shortcut before advertising the matching slot's UDP port.
+                    let Some(i) = (0..self.slots.len()).find(|&i| {
+                        self.slots[i].is_none()
+                            && RegisterHotKey(
+                                self.hwnd,
+                                i as i32 + 1,
+                                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                                0x31 + i as u32,
+                            ) != 0
+                    }) else {
+                        self.text(STATUS, "No device shortcut is available. Free one of Ctrl+Alt+1 through Ctrl+Alt+4 and try again.");
                         return;
                     };
                     self.pending = None;
