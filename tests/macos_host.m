@@ -61,6 +61,13 @@ int main(int argc, char **argv){
             host->modes[0] = mode;
             for (int accepted = 0; accepted <= 1; accepted++) {
                 acceptInput = accepted;
+                check(host,pointer,kCGEventMouseMoved,(mode & 2)!=0,2,7,-4);
+                check(host,pointer,kCGEventLeftMouseDown,(mode & 2)!=0,3,0,1);
+                check(host,pointer,kCGEventLeftMouseUp,(mode & 2)!=0,3,0,0);
+                CGEventSetIntegerValueField(pointer,kCGMouseEventButtonNumber,4);
+                assert(capture(NULL,kCGEventOtherMouseDown,pointer,(__bridge void *)host)
+                       == ((mode & 2) ? NULL : pointer));
+                CGEventSetIntegerValueField(pointer,kCGMouseEventButtonNumber,0);
                 for (CGKeyCode code = 0; code < 128; code++) {
                     if (code == kVK_F12) continue;
                     CGEventSetIntegerValueField(key, kCGKeyboardEventKeycode, code);

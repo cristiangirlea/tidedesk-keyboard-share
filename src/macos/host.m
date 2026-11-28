@@ -20,6 +20,8 @@ static NSString *const profilesKey = @"HostComputerProfiles";
   EventHandlerRef handler;
   CFMachPortRef tap;
   CFRunLoopSourceRef source;
+  CGPoint localCursor;
+  BOOL mouseDetached;
   NSInteger active;
   NSInteger action;
 }
@@ -128,6 +130,9 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     case kCGEventLeftMouseDragged:
     case kCGEventRightMouseDragged:
     case kCGEventOtherMouseDragged:
+      if (host->mouseDetached &&
+          !CGPointEqualToPoint(CGEventGetLocation(event), host->localCursor))
+        CGWarpMouseCursorPosition(host->localCursor);
       kind = 2;
       a = (int)CGEventGetIntegerValueField(event, kCGMouseEventDeltaX);
       b = (int)CGEventGetIntegerValueField(event, kCGMouseEventDeltaY);
@@ -141,7 +146,7 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
       kind = 3;
       a = (int)CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
       if (a > 2)
-        return event;
+        return NULL;
       b = (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown ||
            type == kCGEventOtherMouseDown);
       break;
@@ -155,7 +160,8 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
       return event;
     }
   }
-  return tks_host_input(host->queues[slot], kind, a, b) ? NULL : event;
+  tks_host_input(host->queues[slot], kind, a, b);
+  return NULL;
 }
 @implementation TKSHost
 - (NSDictionary *)profiles {
@@ -185,6 +191,10 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     CFRelease(tap);
     tap = NULL;
   }
+  if (mouseDetached) {
+    CGAssociateMouseAndMouseCursorPosition(true);
+    mouseDetached = NO;
+  }
   self.status.stringValue = @"Input is local on this Mac.";
 }
 - (void)toggle:(NSInteger)i {
@@ -205,7 +215,9 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
         (CGEventType)NSEventTypeSystemDefined};
     for (unsigned j = 0; j < sizeof(events) / sizeof(*events); j++)
       mask |= CGEventMaskBit(events[j]);
-    tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+    // Intercept physical mouse movement before the session updates its cursor.
+    CGEventTapLocation location = (modes[i] & 2) ? kCGHIDEventTap : kCGSessionEventTap;
+    tap = CGEventTapCreate(location, kCGHeadInsertEventTap,
                            kCGEventTapOptionDefault, mask, capture,
                            (__bridge void *)self);
     if (!tap) {
@@ -216,6 +228,21 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     }
     source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+  }
+  if (modes[i] & 2) {
+    CGEventRef current = CGEventCreate(NULL);
+    if (!current) {
+      [self local];
+      return;
+    }
+    localCursor = CGEventGetLocation(current);
+    CFRelease(current);
+    if (CGAssociateMouseAndMouseCursorPosition(false) != kCGErrorSuccess) {
+      [self local];
+      self.status.stringValue = @"Mouse sharing could not start. The mouse is local.";
+      return;
+    }
+    mouseDetached = YES;
   }
   [self.window makeFirstResponder:nil];
   active = i;
