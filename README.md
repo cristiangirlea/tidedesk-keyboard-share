@@ -4,7 +4,20 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 [Download the preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
 
-## Share your keyboard
+## Windows keyboard and mouse sharing
+
+[Download the native Rust preview for Windows x64](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.2.0-preview.1). Install it on both PCs and open **TideDesk Keyboard Share (Rust preview)**.
+
+1. On the computer you want to control, choose **Make this PC visible**.
+2. On the computer with the keyboard or mouse, choose **Search nearby**, select the receiver, and choose **Keyboard**, **Mouse**, or both. Click **Pair selected PC**.
+3. Check that both screens show the same six digits and intended devices. Click **Codes match** on both screens. Choose **Stop** if anything differs.
+4. Choose **Start sharing** on the sender. Type with its window focused or move and click inside the mouse area. The area maps to the receiver’s desktop. F12, leaving the window, or **Return to this PC** gives control back. Choose **Stop** to disconnect.
+
+Visibility lasts two minutes. Each new connection needs fresh approval. Discovery uses IPv4 UDP broadcast on port 48371. The TLS input connection uses a receiver-selected TCP port. Use a trusted LAN that allows communication between clients. Windows Firewall, guest Wi-Fi isolation, or a VPN can prevent discovery. The physical devices may connect to the sender over USB or Bluetooth.
+
+On Windows, run `cargo test --locked` and `cargo build --release --locked`. Run `./packaging/native-windows.ps1` with WiX 3 on PATH to build the MSI. With pywin32 installed, `python tests/windows_pair.py` exercises the installed app on an isolated Windows desktop.
+
+## Invitation-based Java preview
 
 1. Open the app on both computers. On the receiving computer, choose **Receive on this computer** and select its LAN address.
 2. Copy the five-minute invitation and transfer it privately to the sender. Anyone with an unused invitation and network access to the receiver can use it.
