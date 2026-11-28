@@ -114,16 +114,19 @@ def press(window, key):
 
 def check_keyboard_navigation():
     window = launch()
+    assert not win32gui.IsWindowVisible(child(window, 107)), "Pairing approval shown before discovery"
     wait(lambda: focused_control(window) == child(window, 101), "Search hosts did not receive initial focus", 2)
-    for control_id in (102, 103, 105, 106):
+    for control_id in (105, 106):
         press(window, win32con.VK_TAB)
         wait(lambda: focused_control(window) == child(window, control_id), f"Tab skipped control {control_id}", 2)
     press(window, win32con.VK_SPACE)
     wait(lambda: win32gui.SendMessage(child(window, 106), 0x00f0, 0, 0) == 1, "Space did not enable mouse", 2)
-    press(window, win32con.VK_TAB)
-    wait(lambda: focused_control(window) == child(window, 113), "Tab did not skip disabled pairing controls", 2)
-    press(window, win32con.VK_TAB)
-    wait(lambda: focused_control(window) == child(window, 101), "Tab did not wrap", 2)
+    activate_by_keyboard(window, 115)
+    wait(lambda: win32gui.IsWindowVisible(child(window, 102)), "This computer did not show hosting")
+    assert not win32gui.IsWindowVisible(child(window, 104))
+    activate_by_keyboard(window, 116)
+    wait(lambda: win32gui.IsWindowVisible(child(window, 101)), "Connect did not show host search")
+
 
 
 def activate_by_keyboard(window, control_id):
@@ -140,6 +143,7 @@ def activate_by_keyboard(window, control_id):
 def check_keyboard_pairing():
     host = launch()
     receiver = launch("Keyboard-QA")
+    activate_by_keyboard(host, 115)
     activate_by_keyboard(host, 102)
     wait(lambda: "Visible for" in label(host), "Keyboard did not start hosting")
     activate_by_keyboard(receiver, 101)
@@ -149,9 +153,14 @@ def check_keyboard_pairing():
     wait(lambda: len(label(host, 111)) == 7 and label(host, 111) == label(receiver, 111),
          "Keyboard pairing codes differed")
     assert "allowing keyboard and mouse" in label(receiver)
+    assert all(win32gui.IsWindowVisible(child(receiver, i)) for i in (107, 108, 111))
+    assert not win32gui.IsWindowVisible(child(receiver, 104)), "Search action shown during confirmation"
     activate_by_keyboard(host, 107)
     activate_by_keyboard(receiver, 107)
     wait(lambda: "Keyboard-QA" in label(host, 112), "Keyboard confirmation failed")
+    assert win32gui.IsWindowVisible(child(host, 112))
+    assert not win32gui.IsWindowVisible(child(host, 111)), "Comparison code shown after pairing"
+    assert win32gui.IsWindowVisible(child(receiver, 108)), "Receiving computer cannot stop"
     activate_by_keyboard(receiver, 108)
     wait(lambda: "Keyboard-QA" not in label(host, 112), "Keyboard disconnect failed")
 
