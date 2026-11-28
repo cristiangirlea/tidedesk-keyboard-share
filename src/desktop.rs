@@ -331,7 +331,9 @@ impl App {
                 unsafe {
                     UnregisterHotKey(self.hwnd, i as i32 + 1);
                 }
-                self.text(STATUS, &reason);
+                if !self.active && self.pending.is_none() && self.updates.is_none() {
+                    self.text(STATUS, &format!("Input is local. {reason}"));
+                }
                 self.show_slots();
                 self.refresh();
             }
