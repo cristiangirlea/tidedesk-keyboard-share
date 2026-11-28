@@ -5,7 +5,17 @@ mod desktop;
 fn main() {
     desktop::run();
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+fn main() {
+    if let Err(error) = linux::run() {
+        eprintln!("{error:#}");
+        linux::show_error(&error);
+        std::process::exit(1);
+    }
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
     eprintln!("This native preview currently supports Windows.");
 }

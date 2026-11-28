@@ -3,6 +3,8 @@
 //! respective computer and submit the user's decision through its response channel.
 //! A host supplies [Input] events. A connecting peer supplies an [Output] implementation.
 //! Setting [Cancel] ends an operation. Each new connection requires fresh approval.
+#[cfg(target_os = "linux")]
+pub mod linux;
 mod quic;
 #[cfg(windows)]
 pub mod windows;
@@ -170,6 +172,20 @@ fn discovery_targets() -> Result<BTreeSet<Ipv4Addr>> {
     }
     ensure!(!targets.is_empty(), "Connect to Wi-Fi or Ethernet first");
     Ok(targets)
+}
+fn computer_name() -> String {
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").ok();
+    #[cfg(unix)]
+    let name = std::process::Command::new("hostname")
+        .arg("-s")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok());
+    name.map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Keyboard Share".into())
 }
 fn advert(port: u16, cert: &[u8], name: &str) -> Vec<u8> {
     let name: String = name
@@ -423,7 +439,7 @@ fn receive(
     cancel: &Cancel,
     out: &mut impl Output,
 ) -> Result<()> {
-    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+    let name = computer_name();
     let name: Vec<u8> = name
         .bytes()
         .filter(|b| b.is_ascii_alphanumeric() || *b == b'-')
@@ -452,7 +468,7 @@ pub fn host(
     let discovery =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).context("Discovery port in use")?;
     discovery.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Keyboard Share".into());
+    let name = computer_name();
     let msg = advert(port, &cert, &name);
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();

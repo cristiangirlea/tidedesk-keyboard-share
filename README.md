@@ -2,7 +2,11 @@
 
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
-[Download the preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
+[Download the Windows keyboard and mouse preview](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.4-preview.1). This build uses Rust and connects directly over the LAN.
+
+On Ubuntu Wayland, the Rust receiver uses the desktop permission dialog for the selected keyboard and mouse. Launch it from the applications menu, choose devices and a visible host, then compare the pairing code on both computers. Select **Disconnect** on Ubuntu to end the session. Build the Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh packaging/native-linux.sh`.
+
+[Download the earlier Java preview for Windows, Ubuntu, or macOS](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1). The installers include Java. Choose the arm64 package for an Apple silicon Mac or amd64 for an Intel Mac.
 
 ## Embed input sharing in another application
 
