@@ -166,8 +166,17 @@ static CGEventRef capture(CGEventTapProxy proxy, CGEventType type,
     tks_host_input(queues[active], 0, 0, 0);
     active = -1;
   }
-  if (tap)
-    CGEventTapEnable(tap, false);
+  // Detach the old source before the next route can receive its disable event.
+  if (source) {
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    source = NULL;
+  }
+  if (tap) {
+    CFMachPortInvalidate(tap);
+    CFRelease(tap);
+    tap = NULL;
+  }
   self.status.stringValue = @"Input is local on this Mac.";
 }
 - (void)toggle:(NSInteger)i {
@@ -442,15 +451,6 @@ void tks_host_close(void) {
     tks_host_remove(i);
   if (controller->handler)
     RemoveEventHandler(controller->handler);
-  if (controller->source) {
-    CFRunLoopRemoveSource(CFRunLoopGetMain(), controller->source,
-                          kCFRunLoopCommonModes);
-    CFRelease(controller->source);
-  }
-  if (controller->tap) {
-    CFMachPortInvalidate(controller->tap);
-    CFRelease(controller->tap);
-  }
   [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:controller];
   [controller.window close];
   controller = nil;

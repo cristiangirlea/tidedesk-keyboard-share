@@ -16,7 +16,25 @@ static void check(TKSHost *host,CGEventRef event,CGEventType type,BOOL routed,in
     if(routed){if(first!=a || second!=b)fprintf(stderr,"type %d actual %d %d expected %d %d\n",type,first,second,a,b);assert(lastKind==kind);assert(first==a);assert(second==b);}
 }
 
-int main(void){
+// Run explicitly on an unlocked Mac with input access. No events are injected.
+static void checkRepeatedCapture(TKSHost *host) {
+    host->active = -1;
+    for (unsigned mode = 1; mode <= 3; mode++) {
+        host->modes[0] = mode;
+        for (int cycle = 0; cycle < 4; cycle++) {
+            [host toggle:0];
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+            assert(host->active == 0);
+            CGEventRef returnKey = CGEventCreateKeyboardEvent(NULL, kVK_F12, true);
+            capture(NULL, kCGEventKeyDown, returnKey, (__bridge void *)host);
+            CFRelease(returnKey);
+            assert(host->active == -1);
+        }
+    }
+    puts("Repeated Mac capture and return passed in all three modes.");
+}
+
+int main(int argc, char **argv){
     @autoreleasepool{
         TKSHost *host=[TKSHost new]; host->queues[0]=(__bridge void *)host;
         CGEventRef key=CGEventCreateKeyboardEvent(NULL,kVK_ANSI_A,true);
@@ -37,6 +55,7 @@ int main(void){
             check(host,pointer,kCGEventMouseMoved,false,0,0,0);
             CFRelease(f12);
         }
+        if (argc == 2 && strcmp(argv[1], "--live-tap") == 0) checkRepeatedCapture(host);
         CFRelease(key);CFRelease(pointer);
         puts("Keyboard only, mouse only, both, local pass-through, and F12 release passed.");
     }
