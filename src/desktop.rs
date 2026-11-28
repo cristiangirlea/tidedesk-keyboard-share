@@ -720,8 +720,12 @@ pub fn run() {
         APP.with(|c| *c.borrow_mut() = Some(App::new(w)));
         SetTimer(w, 1, 70, None);
         ShowWindow(w, SW_SHOW);
+        SetFocus(GetDlgItem(w, FIND));
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            if (WM_KEYFIRST..=WM_KEYLAST).contains(&m.message) && IsDialogMessageW(w, &m) != 0 {
+                continue;
+            }
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
