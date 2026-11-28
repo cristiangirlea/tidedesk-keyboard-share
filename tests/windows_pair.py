@@ -89,6 +89,71 @@ def switch(host, slot, expected):
     wait(lambda: expected in label(host), f"Switch to slot {slot} failed")
 
 
+def focused_control(window):
+    class ThreadInfo(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("flags", ctypes.c_uint),
+                    ("active", ctypes.c_void_p), ("focus", ctypes.c_void_p),
+                    ("capture", ctypes.c_void_p), ("menu", ctypes.c_void_p),
+                    ("move_size", ctypes.c_void_p), ("caret", ctypes.c_void_p),
+                    ("rect", ctypes.c_long * 4)]
+    info = ThreadInfo()
+    info.size = ctypes.sizeof(info)
+    thread_id, _ = win32process.GetWindowThreadProcessId(window)
+    if not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return info.focus
+
+
+def press(window, key):
+    target = focused_control(window) or window
+    win32gui.PostMessage(target, win32con.WM_KEYDOWN, key, 1)
+    win32gui.PostMessage(target, win32con.WM_KEYUP, key, 0xc0000001)
+
+
+def check_keyboard_navigation():
+    window = launch()
+    wait(lambda: focused_control(window) == child(window, 101), "Search hosts did not receive initial focus", 2)
+    for control_id in (102, 103, 105, 106):
+        press(window, win32con.VK_TAB)
+        wait(lambda: focused_control(window) == child(window, control_id), f"Tab skipped control {control_id}", 2)
+    press(window, win32con.VK_SPACE)
+    wait(lambda: win32gui.SendMessage(child(window, 106), 0x00f0, 0, 0) == 1, "Space did not enable mouse", 2)
+    press(window, win32con.VK_TAB)
+    wait(lambda: focused_control(window) == child(window, 113), "Tab did not skip disabled pairing controls", 2)
+    press(window, win32con.VK_TAB)
+    wait(lambda: focused_control(window) == child(window, 101), "Tab did not wrap", 2)
+
+
+def activate_by_keyboard(window, control_id):
+    for _ in range(16):
+        if focused_control(window) == child(window, control_id):
+            press(window, win32con.VK_SPACE)
+            return
+        before = focused_control(window)
+        press(window, win32con.VK_TAB)
+        wait(lambda: before != focused_control(window), "Tab did not move focus", 2)
+    raise RuntimeError(f"Could not reach control {control_id} using Tab")
+
+
+def check_keyboard_pairing():
+    host = launch()
+    receiver = launch("Keyboard-QA")
+    activate_by_keyboard(host, 102)
+    wait(lambda: "Visible for" in label(host), "Keyboard did not start hosting")
+    activate_by_keyboard(receiver, 101)
+    wait(lambda: win32gui.IsWindowEnabled(child(receiver, 104)), "Keyboard search found no host")
+    activate_by_keyboard(receiver, 106)
+    activate_by_keyboard(receiver, 104)
+    wait(lambda: len(label(host, 111)) == 7 and label(host, 111) == label(receiver, 111),
+         "Keyboard pairing codes differed")
+    assert "allowing keyboard and mouse" in label(receiver)
+    activate_by_keyboard(host, 107)
+    activate_by_keyboard(receiver, 107)
+    wait(lambda: "Keyboard-QA" in label(host, 112), "Keyboard confirmation failed")
+    activate_by_keyboard(receiver, 108)
+    wait(lambda: "Keyboard-QA" not in label(host, 112), "Keyboard disconnect failed")
+
+
 def check_shortcut_conflict():
     modifiers = win32con.MOD_CONTROL | win32con.MOD_ALT
     owns_slot_one = user.RegisterHotKey(None, 7201, modifiers, ord("1"))
@@ -115,6 +180,11 @@ def check_shortcut_conflict():
 
 
 try:
+    if "--keyboard-navigation" in sys.argv:
+        check_keyboard_navigation()
+        check_keyboard_pairing()
+        print("Keyboard focus, Tab order, Space selection and disabled-control skipping passed.")
+        sys.exit(0)
     if "--shortcut-conflict" in sys.argv:
         check_shortcut_conflict()
         print("Paired with slot 2 while another app owned slot 1; cancellation released the reservation.")
