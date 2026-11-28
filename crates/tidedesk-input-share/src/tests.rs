@@ -81,6 +81,38 @@ fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
 }
 
 #[test]
+fn second_report_reaches_receiver_before_first_ack() -> Result<()> {
+    use std::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let writer = TcpStream::connect(listener.local_addr()?)?;
+    let reader = writer.try_clone()?;
+    reader.set_read_timeout(Some(IO))?;
+    let (mut peer, _) = listener.accept()?;
+    peer.set_read_timeout(Some(IO))?;
+    let (input, events) = mpsc::sync_channel(2);
+    let (tx, _notices) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        stream_events(
+            reader,
+            writer,
+            events,
+            &tx,
+            &Arc::new(AtomicBool::new(false)),
+        )
+    });
+    let first = Input::Move(3, -2);
+    let second = Input::Move(-7, 9);
+    input.send(first)?;
+    assert_eq!(read::<5>(&mut peer)?, first.encode());
+    input.send(second)?;
+    assert_eq!(read::<5>(&mut peer)?, second.encode());
+    drop(input);
+    send(&mut peer, &[1, 1])?;
+    worker.join().unwrap()
+}
+
+#[test]
 fn burst_preserves_every_move_and_button_boundary() -> Result<()> {
     let mut burst = vec![Input::Button(0, true)];
     burst.extend((0..250).map(|i| Input::Move(i, -i)));

@@ -66,6 +66,12 @@ pub(super) struct Wire {
     pub(super) limit: Duration,
 }
 impl Wire {
+    pub(super) fn halves(&mut self) -> (impl Read + Send + '_, impl Write + '_) {
+        (
+            StreamReader(&mut self.recv, &self.cancel, self.limit),
+            StreamWriter(&mut self.send, &self.cancel, self.limit),
+        )
+    }
     pub(super) fn remote_ip(&self) -> std::net::IpAddr {
         self.conn.remote_address().ip()
     }
@@ -77,16 +83,32 @@ impl Wire {
         Ok(key)
     }
 }
+struct StreamReader<'a>(&'a mut RecvStream, &'a Cancel, Duration);
+struct StreamWriter<'a>(&'a mut SendStream, &'a Cancel, Duration);
+
 impl Read for Wire {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        wait(self.recv.read(b), &self.cancel, self.limit)?
+        self.halves().0.read(b)
+    }
+}
+impl Read for StreamReader<'_> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        wait(self.0.read(b), self.1, self.2)?
             .map(|n| n.unwrap_or(0))
             .map_err(io::Error::other)
     }
 }
 impl Write for Wire {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        wait(self.send.write(b), &self.cancel, self.limit)?.map_err(io::Error::other)
+        self.halves().1.write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Write for StreamWriter<'_> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        wait(self.0.write(b), self.1, self.2)?.map_err(io::Error::other)
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())

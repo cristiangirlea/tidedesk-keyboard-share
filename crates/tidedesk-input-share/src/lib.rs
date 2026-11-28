@@ -483,32 +483,65 @@ fn send_inputs(
     approve(&mut s, tx, cancel, code, mode)?;
     s.limit = IO;
     tx.send(Notice::Live(mode))?;
+    let (reader, writer) = s.halves();
+    stream_events(reader, writer, events, tx, cancel)
+}
+const BATCH: usize = 32;
+
+fn stream_events(
+    reader: impl Read + Send,
+    mut writer: impl Write,
+    events: Receiver<Input>,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+) -> Result<()> {
+    // Cap unacknowledged batches while allowing fresh motion to travel during a round trip.
+    let (pending, batches) = mpsc::sync_channel(4);
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || read_acks(reader, batches, tx));
+        let sent = (move || -> Result<()> {
+            loop {
+                check(cancel)?;
+                let event = match events.recv_timeout(Duration::from_millis(350)) {
+                    Ok(e) => e,
+                    Err(mpsc::RecvTimeoutError::Timeout) => Input::Idle,
+                    Err(_) => break,
+                };
+                // Send queued events together. Waiting for one round trip per movement
+                // can otherwise fill the host queue on a high-polling-rate mouse.
+                let mut bytes = [0u8; BATCH * 5];
+                bytes[..5].copy_from_slice(&event.encode());
+                let mut count = 1;
+                while count < BATCH {
+                    let Ok(next) = events.try_recv() else {
+                        break;
+                    };
+                    bytes[count * 5..(count + 1) * 5].copy_from_slice(&next.encode());
+                    count += 1;
+                }
+                let started = Instant::now();
+                send(&mut writer, &bytes[..count * 5])?;
+                pending.send((started, count))?;
+            }
+            Ok(())
+        })();
+        let received = worker
+            .join()
+            .map_err(|_| anyhow!("Acknowledgement worker stopped"))?;
+        received.and(sent)
+    })
+}
+
+fn read_acks(
+    mut reader: impl Read,
+    batches: Receiver<(Instant, usize)>,
+    tx: &Sender<Notice>,
+) -> Result<()> {
     let mut latency = Vec::with_capacity(32);
     let mut last_report = Instant::now();
-    loop {
-        check(cancel)?;
-        let event = match events.recv_timeout(Duration::from_millis(350)) {
-            Ok(e) => e,
-            Err(mpsc::RecvTimeoutError::Timeout) => Input::Idle,
-            Err(_) => break,
-        };
-        // Send queued events together. Waiting for one round trip per movement
-        // can otherwise fill the host queue on a high-polling-rate mouse.
-        const BATCH: usize = 32;
-        let mut bytes = [0u8; BATCH * 5];
-        bytes[..5].copy_from_slice(&event.encode());
-        let mut count = 1;
-        while count < BATCH {
-            let Ok(next) = events.try_recv() else {
-                break;
-            };
-            bytes[count * 5..(count + 1) * 5].copy_from_slice(&next.encode());
-            count += 1;
-        }
-        let started = Instant::now();
-        send(&mut s, &bytes[..count * 5])?;
+    for (started, count) in batches {
         let mut acknowledgements = [0; BATCH];
-        s.read_exact(&mut acknowledgements[..count])?;
+        reader.read_exact(&mut acknowledgements[..count])?;
         ensure!(
             acknowledgements[..count].iter().all(|a| *a == 1),
             "Receiver disconnected"
