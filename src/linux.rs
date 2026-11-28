@@ -60,7 +60,21 @@ pub fn run() -> Result<()> {
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
-    share::search(&tx, &cancel)?;
+    if share::search(&tx, &cancel).is_err() {
+        let Some(address) = choose(&[
+            "--entry",
+            "--text=Search found no hosts. Make the host visible and enter its LAN IPv4 address.",
+            "--ok-label=Find host",
+        ])?
+        else {
+            return Ok(());
+        };
+        share::search_address(
+            address.trim().parse().context("Enter an IPv4 address")?,
+            &tx,
+            &cancel,
+        )?;
+    }
     let peers: Vec<_> = rx
         .try_iter()
         .filter_map(|n| {

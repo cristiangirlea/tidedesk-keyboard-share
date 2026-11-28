@@ -150,9 +150,25 @@ fn lan_neighbors() -> Vec<Ipv4Addr> {
         ips
     }
 }
+#[cfg(target_os = "linux")]
+fn lan_neighbors() -> Vec<Ipv4Addr> {
+    // Some Windows networks accept direct discovery requests but discard broadcast.
+    let table = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let mut fields = row.split_ascii_whitespace();
+            let ip: Ipv4Addr = fields.next()?.parse().ok()?;
+            let flags = u32::from_str_radix(fields.nth(1)?.trim_start_matches("0x"), 16).ok()?;
+            (flags & 2 != 0 && private(ip) && !ip.is_loopback()).then_some(ip)
+        })
+        .take(64)
+        .collect()
+}
 fn discovery_targets() -> Result<BTreeSet<Ipv4Addr>> {
     let mut targets = BTreeSet::new();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let neighbors = lan_neighbors();
     for nic in if_addrs::get_if_addrs()? {
         if let IfAddr::V4(a) = nic.addr
@@ -161,7 +177,7 @@ fn discovery_targets() -> Result<BTreeSet<Ipv4Addr>> {
             && let Some(b) = a.broadcast
         {
             targets.insert(b);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             targets.extend(
                 neighbors
                     .iter()
@@ -226,10 +242,21 @@ fn peer(data: &[u8], from: SocketAddr) -> Option<Peer> {
     })
 }
 pub fn search(tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
+    discover(discovery_targets()?, tx, cancel)
+}
+
+/// Look for the same visible host at a specific private LAN address.
+pub fn search_address(addr: Ipv4Addr, tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
+    ensure!(
+        private(addr) && !addr.is_loopback(),
+        "Enter a private LAN IPv4 address"
+    );
+    discover(BTreeSet::from([addr]), tx, cancel)
+}
+fn discover(targets: BTreeSet<Ipv4Addr>, tx: &Sender<Notice>, cancel: &Cancel) -> Result<()> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     sock.set_broadcast(true)?;
     sock.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let targets = discovery_targets()?;
     let mut probe = [0u8; 512];
     probe[..4].copy_from_slice(b"TKQ4");
     let mut next = Instant::now();
