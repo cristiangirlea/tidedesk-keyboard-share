@@ -18,11 +18,11 @@ targetdir=$(getmeta 'import json,sys;print(json.load(open(sys.argv[1]))["target_
 app="$stage/root/TideDesk Keyboard Share.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/AppIcon.iconset" dist
 install -m 755 "$targetdir/$target/release/tidedesk-keyboard-share" "$app/Contents/MacOS/TideDeskKeyboardShare"
-for n in 16 32 128 256; do
-    sips -z "$n" "$n" assets/tidedesk-256.png --out "$stage/AppIcon.iconset/icon_${n}x${n}.png" >/dev/null
-    if [ "$n" -le 128 ]; then
+for n in 16 32 128 256 512; do
+    sips -z "$n" "$n" assets/keyboard-share-1024.png --out "$stage/AppIcon.iconset/icon_${n}x${n}.png" >/dev/null
+    if [ "$n" -le 512 ]; then
         double=$((n*2))
-        sips -z "$double" "$double" assets/tidedesk-256.png --out "$stage/AppIcon.iconset/icon_${n}x${n}@2x.png" >/dev/null
+        sips -z "$double" "$double" assets/keyboard-share-1024.png --out "$stage/AppIcon.iconset/icon_${n}x${n}@2x.png" >/dev/null
     fi
 done
 iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
