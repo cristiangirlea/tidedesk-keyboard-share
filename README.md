@@ -21,6 +21,16 @@ Build the Rust Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh pa
 
 Run `cargo test --workspace --locked`. On Windows, build the MSI with `./packaging/native-windows.ps1 -WixBin <WiX-3-bin-directory>`. The cross-platform build commands are listed with the downloads above.
 
+### Build a Microsoft Store submission package
+
+On Windows x64, install the Windows SDK with MakeAppx. Run the following in PowerShell, setting the identity, publisher and publisher display name to the values assigned to **Keyboard Share** in Partner Center. Set the four-part package version for this submission, with a nonzero major and a final zero.
+
+```powershell
+./packaging/native-msix.ps1 -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName -PackageVersion $packageVersion
+```
+
+The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices.
+
 ## Embed input sharing in another application
 
 The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides LAN discovery, QUIC pairing, capability checks and keyboard/mouse event delivery. Depend on it by path from this checkout. Run `search`, `host` and `connect` on worker threads. Present the matching-code decision to both users before accepting input. Receivers can use `windows::WindowsOutput` on Windows or implement the `Output` trait themselves. The desktop application owns the windows, routing shortcuts and installer. Build the library alone with `cargo build -p tidedesk-input-share`.

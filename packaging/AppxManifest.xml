@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap rescap">
+  <Identity Name="IDENTITY" Publisher="PUBLISHER" Version="VERSION" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>TideDesk Keyboard Share</DisplayName>
+    <PublisherDisplayName>PUBLISHER_DISPLAY_NAME</PublisherDisplayName>
+    <Description>Share a keyboard and mouse with paired computers on your local network.</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Applications>
+    <Application Id="KeyboardShare" Executable="TideDeskKeyboardShare.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="TideDesk Keyboard Share" Description="Share your keyboard and mouse on the local network."
+        Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" BackgroundColor="transparent" />
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>

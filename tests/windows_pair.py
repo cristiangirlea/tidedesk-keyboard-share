@@ -48,6 +48,8 @@ def launch(name=None):
             if win32process.GetWindowThreadProcessId(hwnd)[1] == pid and win32gui.GetClassName(hwnd) == "TideDeskInputShareRust":
                 found.append(hwnd)
             return True
+        # A new desktop may still be empty before the app creates its window.
+        win32api.SetLastError(0)
         win32gui.EnumWindows(check, None)
         return found[0] if found else None
     return wait(window, "Application window did not appear")
