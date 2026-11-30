@@ -10,10 +10,12 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 | Computer | Package | Supported role |
 | --- | --- | --- |
-| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Host or receiver |
-| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Receiver |
-| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.8-preview.1.pkg) | Receiver |
-| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-Windows-x64-0.3.10-preview.1.msi) | Host or receiver |
+| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/tidedesk-keyboard-share_0.3.10.preview1_amd64.deb) | Receiver |
+| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver |
+| Mac with Intel | [Earlier macOS Intel receiver](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
+
+Preview 0.3.10 also includes an Intel package for testing. Its payload was cross-built and checked on Apple silicon. The desktop installers operate after sign-in. The experimental Windows login receiver requires separate setup and is available in the source tree.
 
 On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
