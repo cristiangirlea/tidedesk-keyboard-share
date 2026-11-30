@@ -137,7 +137,7 @@ impl Output for LinuxOutput {
                         .await?;
                     }
                 }
-                Input::Idle | Input::Release => {}
+                Input::Idle | Input::Release | Input::Activate => {}
             }
             Ok(())
         })

@@ -1,7 +1,10 @@
 //! Native Ubuntu receiver. Zenity supplies GTK dialogs for the desktop session.
+mod indicator;
 use anyhow::{Context, Result, ensure};
+use indicator::{Action, Indicator, State};
+use ksni::blocking::{Handle, TrayMethods};
 use std::{
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -33,6 +36,69 @@ fn choose(args: &[&str]) -> Result<Option<String>> {
     Ok(Some(String::from_utf8(out.stdout)?.trim().to_owned()))
 }
 pub fn run() -> Result<()> {
+    let (sender, commands) = mpsc::channel();
+    let panel = Indicator {
+        state: State::Offline,
+        guest: None,
+        detail: "Disconnected".into(),
+        actions: sender,
+    }
+    .spawn()
+    .context("Opening the Keyboard Share panel icon. On GNOME, enable AppIndicators.")?;
+    while let Ok(action) = commands.recv() {
+        match action {
+            Action::Quit => break,
+            Action::Disconnect => continue,
+            Action::Connect => {}
+        }
+        panel.update(|p| {
+            p.state = State::Pairing;
+            p.detail = "Pairing with a host…".into();
+        });
+        let mut quit = false;
+        let result = receive(&panel, &commands, &mut quit);
+        if quit {
+            break;
+        }
+        panel.update(|p| {
+            p.state = State::Offline;
+            p.guest = None;
+            p.detail = match result {
+                Ok(()) => "Disconnected".into(),
+                Err(e) => format!("Disconnected · {e:#}"),
+            };
+        });
+    }
+    panel.shutdown().wait();
+    Ok(())
+}
+
+struct RoutedOutput {
+    output: LinuxOutput,
+    active: Arc<AtomicBool>,
+}
+
+impl share::Output for RoutedOutput {
+    fn route_changed(&mut self, active: bool) {
+        self.active.store(active, Ordering::Relaxed);
+    }
+    fn apply(&mut self, input: share::Input) -> Result<()> {
+        self.output.apply(input)?;
+        self.route_changed(true);
+        Ok(())
+    }
+    fn apply_moves(&mut self, moves: &[(i16, i16)]) -> Result<()> {
+        self.output.apply_moves(moves)?;
+        self.route_changed(true);
+        Ok(())
+    }
+}
+
+fn receive(
+    panel: &Handle<Indicator>,
+    commands: &mpsc::Receiver<Action>,
+    quit: &mut bool,
+) -> Result<()> {
     let Some(mode) = choose(&[
         "--list",
         "--radiolist",
@@ -58,7 +124,11 @@ pub fn run() -> Result<()> {
         "Keyboard and mouse" => Mode(3),
         _ => anyhow::bail!("Unknown selection"),
     };
-    let mut output = LinuxOutput::open(mode)?;
+    let active = Arc::new(AtomicBool::new(false));
+    let mut output = RoutedOutput {
+        output: LinuxOutput::open(mode)?,
+        active: active.clone(),
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
     if share::search(&tx, &cancel).is_err() {
@@ -108,7 +178,9 @@ pub fn run() -> Result<()> {
         .context("Select a host")?;
     thread::scope(|scope| -> Result<()> {
         let worker = scope.spawn(|| share::connect(&peer, mode, &tx, &cancel, &mut output));
-        let mut status = None;
+        let mut guest = peer.guest_number();
+        let mut live = false;
+        let mut shown = None;
         let mut stopped = false;
         let result = (|| -> Result<()> {
             while !worker.is_finished() {
@@ -134,42 +206,48 @@ pub fn run() -> Result<()> {
                                 break;
                             }
                         }
+                        Notice::GuestNumber(n) => guest = Some(n as usize),
                         Notice::Live(_) => {
-                            let text = format!(
-                                "Receiving {} from {}. Choose Disconnect to end sharing.",
-                                mode.label(),
-                                peer.addr.ip()
-                            );
-                            status = Some(
-                                dialog()
-                                    .args([
-                                        "--info",
-                                        "--no-markup",
-                                        "--text",
-                                        &text,
-                                        "--ok-label=Disconnect",
-                                    ])
-                                    .stdin(Stdio::null())
-                                    .spawn()?,
-                            );
+                            live = true;
                         }
                         _ => {}
                     }
                 }
-                if let Some(child) = status.as_mut()
-                    && child.try_wait()?.is_some()
-                {
-                    stopped = true;
-                    break;
+                if live {
+                    let routing = active.load(Ordering::Relaxed);
+                    if shown != Some(routing) {
+                        panel.update(|p| {
+                            p.guest = guest;
+                            p.state = if routing {
+                                State::Active
+                            } else {
+                                State::Standby
+                            };
+                            p.detail = if routing {
+                                format!("Receiving {} from {}", mode.label(), peer.name)
+                            } else {
+                                format!("Connected to {} · Standby", peer.name)
+                            };
+                        });
+                        shown = Some(routing);
+                    }
+                    match commands.try_recv() {
+                        Ok(Action::Disconnect) => {
+                            stopped = true;
+                            break;
+                        }
+                        Ok(Action::Quit) => {
+                            *quit = true;
+                            stopped = true;
+                            break;
+                        }
+                        _ => {}
+                    }
                 }
             }
             Ok(())
         })();
         cancel.store(true, Ordering::Release);
-        if let Some(mut child) = status {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
         let connection = worker
             .join()
             .map_err(|_| anyhow::anyhow!("Connection worker stopped"))?;

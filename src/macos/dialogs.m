@@ -1,6 +1,15 @@
 #import <AppKit/AppKit.h>
 
-static NSWindow *statusWindow;
+@interface TKSReceiverMenu : NSObject
+@property(nonatomic) NSInteger action;
+- (void)command:(NSMenuItem *)sender;
+
+@end
+@implementation TKSReceiverMenu
+- (void)command:(NSMenuItem *)sender { self.action = sender.tag; }
+@end
+static NSStatusItem *receiverItem;
+static TKSReceiverMenu *receiverMenu;
 static NSString *text(const char *s) { return [NSString stringWithUTF8String:s]; }
 
 void tks_app_init(void) {
@@ -48,18 +57,43 @@ int tks_confirm(const char *code, const char *message) {
 void tks_error(const char *message) {
     @autoreleasepool { [dialog("TideDesk Keyboard Share",message) runModal]; }
 }
-void tks_status(const char *message) {
+static void addCommand(NSMenu *menu, NSString *label, NSInteger tag) {
+    NSMenuItem *item = [menu addItemWithTitle:label action:@selector(command:) keyEquivalent:@""];
+    item.tag = tag;
+    item.target = receiverMenu;
+}
+void tks_status(const char *message, int state, int guest) {
     @autoreleasepool {
-        statusWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,400,135)
-            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-        statusWindow.releasedWhenClosed=NO;
-        statusWindow.title=@"TideDesk Keyboard Share";
-        NSTextField *label=[NSTextField wrappingLabelWithString:text(message)];
-        label.frame=NSMakeRect(24,58,352,53); [statusWindow.contentView addSubview:label];
-        NSButton *button=[NSButton buttonWithTitle:@"Disconnect" target:statusWindow action:@selector(performClose:)];
-        [button sizeToFit]; [button setFrameOrigin:NSMakePoint(24,18)]; [statusWindow.contentView addSubview:button];
-        [statusWindow center]; [statusWindow makeKeyAndOrderFront:nil];
+        if (!receiverMenu) {
+            receiverMenu = [TKSReceiverMenu new];
+            receiverItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        }
+        NSString *status = text(message);
+        NSArray *symbols = @[@"circle.dashed", @"pause.circle", @"keyboard"];
+        NSArray *fallback = @[@"○", @"Ⅱ", @"⌨"];
+        NSStatusBarButton *button = receiverItem.button;
+        button.image = [NSImage imageWithSystemSymbolName:symbols[state] accessibilityDescription:status];
+        button.imagePosition = NSImageLeading;
+        NSString *number = guest >= 1 ? [NSString stringWithFormat:@"%d",guest] : @"";
+        button.title = button.image ? number : [fallback[state] stringByAppendingString:number];
+        button.toolTip = status;
+        NSMenu *menu = [NSMenu new];
+        [menu addItemWithTitle:status action:nil keyEquivalent:@""];
+        [menu addItem:NSMenuItem.separatorItem];
+        if (state == 0) {
+            addCommand(menu, @"Connect…", 1);
+            addCommand(menu, @"Quit", 2);
+        } else {
+            addCommand(menu, @"Disconnect", 3);
+        }
+        receiverItem.menu = menu;
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     }
+}
+int tks_menu_action(void) {
+    NSInteger action = receiverMenu.action;
+    receiverMenu.action = 0;
+    return (int)action;
 }
 int tks_closed(void) {
     @autoreleasepool {
@@ -67,6 +101,8 @@ int tks_closed(void) {
         while ((event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
                   inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:event];
         [NSApp updateWindows];
-        return statusWindow && !statusWindow.visible;
+        if (receiverMenu.action != 3) return 0;
+        receiverMenu.action = 0;
+        return 1;
     }
 }

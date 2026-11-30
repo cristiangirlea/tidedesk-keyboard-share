@@ -23,9 +23,12 @@ use windows_sys::Win32::{
 
 mod capture;
 mod layout;
+mod profiles;
 mod settings;
 mod theme;
+mod tray;
 struct Device {
+    number: usize,
     input: mpsc::SyncSender<Input>,
     updates: mpsc::Receiver<Notice>,
     cancel: Cancel,
@@ -36,6 +39,8 @@ struct Device {
     digit: usize,
 }
 struct App {
+    tray: tray::Tray,
+    receiver_slot: Option<usize>,
     hwnd: HWND,
     peers: Vec<Peer>,
     updates: Option<mpsc::Receiver<Notice>>,
@@ -46,7 +51,8 @@ struct App {
     live: bool,
     active: bool,
     closing: bool,
-    slots: [Option<Device>; 4],
+    slots: Vec<Option<Device>>,
+    joining_number: Option<usize>,
     joining: Option<usize>,
     remote: String,
     selected: usize,
@@ -224,6 +230,8 @@ impl App {
             button(LAN, "Allow this LAN...", 0);
             control(hwnd, PAD, "STATIC", "", 0, 0, 1, 1, 0, font);
             let mut s = Self {
+                tray: tray::Tray::new(hwnd),
+                receiver_slot: None,
                 hwnd,
                 peers: vec![],
                 updates: None,
@@ -234,7 +242,8 @@ impl App {
                 live: false,
                 active: false,
                 closing: false,
-                slots: Default::default(),
+                slots: vec![None],
+                joining_number: None,
                 joining: None,
                 remote: String::new(),
                 selected: 0,
@@ -265,6 +274,7 @@ impl App {
         }
     }
     fn refresh(&mut self) {
+        self.update_tray();
         layout::update(self);
         let busy = self.updates.is_some();
         for id in [FIND, VISIBLE, KEY, MOUSE] {
@@ -276,7 +286,7 @@ impl App {
         self.enabled(PAIR, !busy && !self.peers.is_empty());
         self.enabled(CONFIRM, self.choice.is_some());
         self.enabled(FIND, !busy && self.slots.iter().all(Option::is_none));
-        self.enabled(VISIBLE, !busy && self.slots.iter().any(Option::is_none));
+        self.enabled(VISIBLE, !busy);
         self.enabled(STOP, busy || self.slots.iter().any(Option::is_some));
         self.enabled(ROUTE, self.slots[self.selected].is_some());
         self.text(
@@ -287,6 +297,32 @@ impl App {
                 "Start sharing"
             },
         );
+    }
+    fn update_tray(&mut self) {
+        let (slot, detail) = if self.active {
+            (
+                self.slots[self.selected].as_ref().unwrap().number,
+                format!(
+                    "Sharing with guest {} · {}",
+                    self.slots[self.selected].as_ref().unwrap().number,
+                    self.remote_name()
+                ),
+            )
+        } else if self.live && self.receiver_slot.is_some() {
+            let id = self.receiver_slot.unwrap();
+            (id, format!("Connected as guest {id}"))
+        } else if self.slots.iter().any(Option::is_some) {
+            (0, "Connected · input on this PC".into())
+        } else {
+            (0, "Input on this PC".into())
+        };
+        self.tray
+            .update(slot, format!("TideDesk Keyboard Share · {detail}"));
+    }
+    fn remote_name(&self) -> &str {
+        self.slots[self.selected]
+            .as_ref()
+            .map_or("", |d| d.name.as_str())
     }
     fn local(&mut self) {
         if self.active {
@@ -342,7 +378,9 @@ impl App {
                     self.selected = self.slots.iter().position(Option::is_some).unwrap_or(0);
                 }
                 unsafe {
-                    UnregisterHotKey(self.hwnd, digit as i32);
+                    if digit != 0 {
+                        UnregisterHotKey(self.hwnd, digit as i32);
+                    }
                 }
                 if self.settings_page {
                     self.load_settings();
@@ -366,6 +404,7 @@ impl App {
                 Ok(h) => {
                     self.hooks = Some(h);
                     self.active = true;
+                    self.emit(Input::Activate);
                     self.text(
                         STATUS,
                         &format!(
@@ -383,9 +422,15 @@ impl App {
     fn show_slots(&self) {
         let mut lines = vec!["Press a shortcut again to return here, or press F12.".to_owned()];
         for d in self.slots.iter().flatten() {
+            let shortcut = if d.digit == 0 {
+                String::new()
+            } else {
+                format!("Ctrl+Alt+{}", d.digit)
+            };
             lines.push(format!(
-                "Ctrl+Alt+{}    {}    {}{}",
-                d.digit,
+                "Guest {}    {}    {}    {}{}",
+                d.number,
+                shortcut,
                 d.name,
                 d.mode.label(),
                 d.latency
@@ -434,6 +479,13 @@ impl App {
                     }
                     self.peers.push(p);
                 }
+                Notice::GuestNumber(n) => {
+                    if self.joining.is_some() {
+                        self.joining_number = Some(n as usize);
+                    } else {
+                        self.receiver_slot = Some(n as usize);
+                    }
+                }
                 Notice::Remote(name) => self.remote = name,
                 Notice::Latency(..) => {}
                 Notice::Status(s) => self.text(STATUS, &s),
@@ -474,18 +526,26 @@ impl App {
                             name: self.remote.clone(),
                             latency: String::new(),
                             approved: mode,
-                            digit: i + 1,
+                            digit: 0,
+                            number: self.joining_number.take().unwrap_or(i + 1),
                         });
                         self.selected = i;
                         self.restore_profile(i);
                         self.text(CODE, "");
                         self.text(
                             STATUS,
-                            &format!(
-                                "Paired. Ctrl+Alt+{} switches to {}.",
-                                self.slots[i].as_ref().unwrap().digit,
-                                self.remote
-                            ),
+                            &if self.slots[i].as_ref().unwrap().digit == 0 {
+                                format!(
+                                    "Paired with {}. Select this guest from the tray.",
+                                    self.remote
+                                )
+                            } else {
+                                format!(
+                                    "Paired. Ctrl+Alt+{} switches to {}.",
+                                    self.slots[i].as_ref().unwrap().digit,
+                                    self.remote
+                                )
+                            },
                         );
                         self.show_slots();
                         self.refresh();
@@ -499,17 +559,17 @@ impl App {
                         &if self.events.is_some() {
                             format!("Paired for {}. Choose Start sharing.", mode.label())
                         } else {
-                            format!("Receiving {}. Choose Stop to disconnect.", mode.label())
+                            format!(
+                                "Receiving {} as guest {}. Choose Stop to disconnect.",
+                                mode.label(),
+                                self.receiver_slot.unwrap_or(1)
+                            )
                         },
                     );
                 }
                 Notice::End(s) => {
                     self.local();
-                    if let Some(i) = self.joining.take() {
-                        unsafe {
-                            UnregisterHotKey(self.hwnd, i as i32 + 1);
-                        }
-                    }
+                    self.joining = None;
                     self.live = false;
                     self.choice = None;
                     self.events = None;
@@ -520,6 +580,47 @@ impl App {
             }
             self.refresh();
         }
+    }
+    // Explicit host mode for a receiver enrolled over an authenticated channel.
+    fn start_enrolled(&mut self, args: &[String]) -> Result<()> {
+        use anyhow::ensure;
+        use std::{net::SocketAddrV4, path::Path};
+
+        ensure!(
+            args.len() == 4,
+            "Expected enrollment directory, local endpoint and device name"
+        );
+        let dir = Path::new(&args[1]);
+        let endpoint: SocketAddrV4 = args[2].parse()?;
+        ensure!(endpoint.ip().is_private(), "Choose a local network address");
+        ensure!(
+            (48372..=48375).contains(&endpoint.port()),
+            "Choose a Keyboard Share host port"
+        );
+        let slot = usize::from(endpoint.port() - 48372);
+        let peer = network::enrollment::peer(dir)?;
+        let identity = network::enrollment::identity(dir)?;
+        let number = network::guest_numbers::number_for(peer.as_ref(), (slot + 1) as u32)?;
+        self.joining_number = Some(number as usize);
+        self.slots.resize_with(slot + 1, || None);
+        self.host_page = true;
+        self.joining = Some(slot);
+        self.remote = args[3].clone();
+        let (queue, events) = mpsc::sync_channel(512);
+        self.events = Some(queue);
+        self.text(STATUS, "Waiting for the enrolled receiver...");
+        self.begin(move |notice, cancel| {
+            network::remembered::host(
+                endpoint.into(),
+                &identity,
+                &peer,
+                Mode(3),
+                notice,
+                cancel,
+                events,
+            )
+        });
+        Ok(())
     }
     fn action(&mut self, id: i32) {
         unsafe {
@@ -561,20 +662,15 @@ impl App {
                     self.begin(network::search);
                 }
                 VISIBLE if self.updates.is_none() => {
-                    // Reserve the shortcut before advertising the matching slot's UDP port.
-                    let Some(i) = (0..self.slots.len()).find(|&i| {
-                        self.slots[i].is_none()
-                            && !self.slots.iter().flatten().any(|d| d.digit == i + 1)
-                            && RegisterHotKey(
-                                self.hwnd,
-                                i as i32 + 1,
-                                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                                0x31 + i as u32,
-                            ) != 0
-                    }) else {
-                        self.text(STATUS, "No device shortcut is available. Free one of Ctrl+Alt+1 through Ctrl+Alt+4 and try again.");
-                        return;
-                    };
+                    let i = self
+                        .slots
+                        .iter()
+                        .position(Option::is_none)
+                        .unwrap_or(self.slots.len());
+                    if i == self.slots.len() {
+                        self.slots.push(None);
+                    }
+                    self.joining_number = None;
                     self.pending = None;
                     self.local();
                     self.joining = Some(i);
@@ -588,6 +684,7 @@ impl App {
                     let Some(peer) = self.peers.get(i).cloned() else {
                         return;
                     };
+                    self.receiver_slot = peer.guest_number();
                     let checked =
                         |id| SendMessageW(GetDlgItem(self.hwnd, id), BM_GETCHECK, 0, 0) == 1;
                     let mode = Mode(checked(KEY) as u8 + 2 * checked(MOUSE) as u8);
@@ -642,6 +739,41 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
             };
             let s = app.as_mut()?;
             match msg {
+                m if m != 0 && m == s.tray.recreated => {
+                    s.tray.present = false;
+                    s.update_tray();
+                    Some(0)
+                }
+                tray::SELECT if s.slots.get(p).is_some_and(Option::is_some) => {
+                    s.switch(p);
+                    Some(0)
+                }
+                tray::CALLBACK => {
+                    match l as u32 {
+                        WM_LBUTTONUP => s.tray.open(),
+                        WM_RBUTTONUP => {
+                            s.tray.menu(s.slots.iter().enumerate().filter_map(|(i, d)| {
+                                d.as_ref()
+                                    .map(|d| (i, format!("Guest {} · {}", d.number, d.name)))
+                            }))
+                        }
+                        _ => {}
+                    }
+                    Some(0)
+                }
+                WM_COMMAND if p == tray::OPEN => {
+                    s.tray.open();
+                    Some(0)
+                }
+                WM_COMMAND if p == tray::QUIT => {
+                    s.closing = true;
+                    PostMessageW(w, WM_CLOSE, 0, 0);
+                    Some(0)
+                }
+                WM_CLOSE if s.tray.present && !s.closing => {
+                    ShowWindow(w, SW_HIDE);
+                    Some(0)
+                }
                 WM_ERASEBKGND => {
                     theme::paint(s, p as HDC);
                     Some(1)
@@ -734,6 +866,16 @@ pub fn run() {
             return;
         }
         APP.with(|c| *c.borrow_mut() = Some(App::new(w)));
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("--enrolled-host") {
+            APP.with(|cell| {
+                let mut state = cell.borrow_mut();
+                let app = state.as_mut().unwrap();
+                if let Err(error) = app.start_enrolled(&args) {
+                    app.text(STATUS, &format!("{error:#}"));
+                }
+            });
+        }
         SetTimer(w, 1, 70, None);
         ShowWindow(w, SW_SHOW);
         SetFocus(GetDlgItem(w, FIND));

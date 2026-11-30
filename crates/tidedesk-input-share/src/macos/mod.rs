@@ -1,5 +1,20 @@
 //! Native macOS receiver for an approved input stream.
 mod keys;
+/// Translate a Mac hardware key code into the wire protocol's PC set-1 scan code.
+pub fn scan_code(key: u16) -> Option<u16> {
+    use std::sync::LazyLock;
+    static CODES: LazyLock<[Option<u16>; 128]> = LazyLock::new(|| {
+        let mut codes = [None; 128];
+        for scan in 1..=0x17f {
+            if let Some(key) = keys::keycode(scan) {
+                codes[key as usize] = Some(scan);
+            }
+        }
+        codes
+    });
+    CODES.get(key as usize).copied().flatten()
+}
+
 use super::{Input, Output};
 use anyhow::{Result, anyhow, ensure};
 use core_graphics::{
@@ -108,7 +123,7 @@ impl Output for MacOutput {
                     0,
                 )
             }
-            Input::Idle | Input::Release => return Ok(()),
+            Input::Idle | Input::Release | Input::Activate => return Ok(()),
         }
         .map_err(|()| anyhow!("macOS could not create the requested input event"))?;
         event.post(CGEventTapLocation::HID);

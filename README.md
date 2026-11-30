@@ -10,10 +10,12 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 | Computer | Package | Supported role |
 | --- | --- | --- |
-| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Host or receiver |
-| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.8-preview.1) | Receiver |
-| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.8-preview.1.pkg) | Receiver |
-| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-Windows-x64-0.3.10-preview.1.msi) | Host or receiver |
+| Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/tidedesk-keyboard-share_0.3.10.preview1_amd64.deb) | Receiver |
+| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver |
+| Mac with Intel | [Earlier macOS Intel receiver](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
+
+Preview 0.3.10 also includes an Intel package for testing. Its payload was cross-built and checked on Apple silicon. The desktop installers operate after sign-in. The experimental Windows login receiver requires separate setup and is available in the source tree.
 
 On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
@@ -39,6 +41,14 @@ The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest valida
 
 The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides LAN discovery, QUIC pairing, capability checks and keyboard/mouse event delivery. Depend on it by path from this checkout. Run `search`, `host` and `connect` on worker threads. Present the matching-code decision to both users before accepting input. Receivers can use `windows::WindowsOutput` on Windows or implement the `Output` trait themselves. The desktop application owns the windows, routing shortcuts and installer. Build the library alone with `cargo build -p tidedesk-input-share`.
 
+## Mac host preview (0.3.9)
+
+Choose **Share from this Mac** on the Mac with your keyboard and mouse. Enable TideDesk Keyboard Share under **System Settings → Privacy & Security → Accessibility**. Choose **Pair a computer** and search for the Mac in the Windows receiver. Compare all three groups of the code on both screens and approve the selected input devices.
+
+In **Computer settings**, select a paired PC, choose Keyboard, Mouse, or both, then save a **Control+Option+number** shortcut. The same shortcut switches back. **F12** returns control to the Mac even in mouse-only mode. **Forget** deletes the saved preferences and disconnects that computer. Choose **Receive on this Mac** to use the Mac as a receiver instead.
+
+On macOS, run the capture policy test with `clang -fobjc-arc -Wall -Werror tests/macos_host.m -framework AppKit -framework Carbon -framework ApplicationServices -o /tmp/tks-host-test && /tmp/tks-host-test`. It exercises keyboard-only, mouse-only, combined input, local pass-through and F12 using controlled events.
+
 ## Windows settings
 
 In the 0.3.8 Windows app, open **Settings** on the host and select a paired computer. Choose Keyboard, Mouse, both, or neither, assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9, then select **Save settings**. Unchecked devices continue to work on the host. Changing the active computer's settings returns input to the host before the next switch. F12 always returns control while sharing.
@@ -52,7 +62,7 @@ Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Inst
 1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
 2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.
 3. Compare the device choices and three groups of four letters or digits on both screens. Click **Codes match** on each.
-4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. Choose **Host a device** again to pair up to three more receivers. The host lists each connected device and its shortcut. The host skips shortcuts already in use by another app. Slots last for the current connection.
+4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. In the development build, choose **Host a device** again to add another receiver. Updated receivers keep their guest number when both apps restart. Right-click the Windows tray icon or open the Mac menu bar icon to select a connected guest. You can assign shortcuts 1–9 or leave a guest without a shortcut.
 5. **Stop** disconnects all connections on the host. If inbound discovery is blocked, **Allow this LAN** on the host requests a Windows firewall rule for the installed executable and local subnet, UDP 48371–48375.
 
 The host shows median and 95th-percentile acknowledgement times in milliseconds over 32 round trips, including heartbeats and groups of input events. These measure the round trip to the receiver application. Display and peripheral latency are outside that measurement.

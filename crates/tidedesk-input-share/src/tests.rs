@@ -4,6 +4,13 @@ use std::sync::Mutex;
 #[derive(Clone, Default)]
 struct Recorder(Arc<Mutex<Vec<Input>>>);
 impl Output for Recorder {
+    fn route_changed(&mut self, active: bool) {
+        self.0.lock().unwrap().push(if active {
+            Input::Activate
+        } else {
+            Input::Release
+        });
+    }
     fn apply(&mut self, e: Input) -> Result<()> {
         self.0.lock().unwrap().push(e);
         Ok(())
@@ -49,6 +56,13 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
     ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
     r.send(approve_both)?;
     if approve_both {
+        let Notice::GuestNumber(n) = ui.recv_timeout(IO)? else {
+            bail!("Missing receiver number")
+        };
+        ensure!(
+            matches!(ui2.recv_timeout(IO)?,Notice::GuestNumber(m) if m==n),
+            "Guest numbers differ"
+        );
         ensure!(
             matches!(ui.recv_timeout(IO)?, Notice::Live(_)),
             "Receiver did not activate"
@@ -99,6 +113,7 @@ fn second_report_reaches_receiver_before_first_ack() -> Result<()> {
             events,
             &tx,
             &Arc::new(AtomicBool::new(false)),
+            true,
         )
     });
     let first = Input::Move(3, -2);
@@ -202,6 +217,27 @@ fn both_confirm_and_held_inputs_are_released() -> Result<()> {
             Input::Key(42, true),
             Input::Key(42, false),
             Input::Button(0, false)
+        ]
+    );
+    Ok(())
+}
+#[test]
+fn route_changes_arrive_without_typing_and_release_held_keys() -> Result<()> {
+    let input = [
+        Input::Activate,
+        Input::Key(30, true),
+        Input::Release,
+        Input::Activate,
+    ];
+    let received = session_with_events(Mode(1), true, &input)?;
+    assert_eq!(
+        &received[..5],
+        &[
+            Input::Activate,
+            Input::Key(30, true),
+            Input::Key(30, false),
+            Input::Release,
+            Input::Activate
         ]
     );
     Ok(())

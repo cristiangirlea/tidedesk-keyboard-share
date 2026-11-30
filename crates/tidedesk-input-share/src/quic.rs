@@ -32,12 +32,19 @@ pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
             vec![cert.clone()],
             PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der()).into(),
         )?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![
+        b"tidedesk-input/7".to_vec(),
+        b"tidedesk-input/6".to_vec(),
+        ALPN.to_vec(),
+    ];
+    Ok((server_endpoint(addr, tls)?, cert.to_vec()))
+}
+pub(super) fn server_endpoint(addr: SocketAddr, tls: ServerConfig) -> Result<Endpoint> {
     let mut conf = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     conf.transport_config(transport());
     conf.max_incoming(8);
     let _guard = runtime().enter();
-    Ok((Endpoint::server(conf, addr)?, cert.to_vec()))
+    Ok(Endpoint::server(conf, addr)?)
 }
 fn wait<T>(f: impl Future<Output = T>, cancel: &Cancel, limit: Duration) -> io::Result<T> {
     runtime().block_on(async {
@@ -72,8 +79,32 @@ impl Wire {
             StreamWriter(&mut self.send, &self.cancel, self.limit),
         )
     }
+    pub(super) fn check_leaf(&self, expected: &CertificateDer) -> Result<()> {
+        let chain = self
+            .conn
+            .peer_identity()
+            .and_then(|p| p.downcast::<Vec<CertificateDer>>().ok())
+            .context("No authenticated peer certificate")?;
+        ensure!(chain.first() == Some(expected), "Peer identity changed");
+        Ok(())
+    }
     pub(super) fn remote_ip(&self) -> std::net::IpAddr {
         self.conn.remote_address().ip()
+    }
+    pub(super) fn protocol(&self) -> Option<Vec<u8>> {
+        self.conn
+            .handshake_data()
+            .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+            .and_then(|data| data.protocol)
+    }
+    pub(super) fn reports_route(&self) -> bool {
+        matches!(
+            self.protocol().as_deref(),
+            Some(b"tidedesk-input/6" | b"tidedesk-input/7")
+        )
+    }
+    pub(super) fn numbered(&self) -> bool {
+        self.protocol().as_deref() == Some(b"tidedesk-input/7")
     }
     pub(super) fn binding(&self) -> Result<[u8; 32]> {
         let mut key = [0; 32];
@@ -156,14 +187,21 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
     let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_root_certificates(roots)
         .with_no_client_auth();
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![
+        b"tidedesk-input/7".to_vec(),
+        b"tidedesk-input/6".to_vec(),
+        ALPN.to_vec(),
+    ];
+    dial_tls(p.addr, tls, cancel)
+}
+pub(super) fn dial_tls(addr: SocketAddr, tls: ClientConfig, cancel: &Cancel) -> Result<Wire> {
     let mut cfg = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     cfg.transport_config(transport());
     let (ep, pending) = {
         let _guard = runtime().enter();
         let mut ep = Endpoint::client("0.0.0.0:0".parse()?)?;
         ep.set_default_client_config(cfg);
-        let pending = ep.connect(p.addr, "keyboard.local")?;
+        let pending = ep.connect(addr, "keyboard.local")?;
         (ep, pending)
     };
     let conn = wait(pending, cancel, IO)
