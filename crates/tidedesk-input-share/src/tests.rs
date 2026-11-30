@@ -56,6 +56,13 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
     ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
     r.send(approve_both)?;
     if approve_both {
+        let Notice::GuestNumber(n) = ui.recv_timeout(IO)? else {
+            bail!("Missing receiver number")
+        };
+        ensure!(
+            matches!(ui2.recv_timeout(IO)?,Notice::GuestNumber(m) if m==n),
+            "Guest numbers differ"
+        );
         ensure!(
             matches!(ui.recv_timeout(IO)?, Notice::Live(_)),
             "Receiver did not activate"

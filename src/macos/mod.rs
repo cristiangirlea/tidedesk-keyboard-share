@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn tks_free(p: *mut c_char);
     fn tks_confirm(code: *const c_char, message: *const c_char) -> i32;
     fn tks_error(message: *const c_char);
-    fn tks_status(message: *const c_char, state: i32);
+    fn tks_status(message: *const c_char, state: i32, guest: i32);
     fn tks_menu_action() -> i32;
     fn tks_closed() -> i32;
 }
@@ -72,7 +72,7 @@ fn run() -> Result<()> {
         if let Err(err) = result {
             unsafe { tks_error(string(&format!("{err:#}")).as_ptr()) };
         }
-        unsafe { tks_status(string("Disconnected").as_ptr(), 0) };
+        unsafe { tks_status(string("Disconnected").as_ptr(), 0, 0) };
         loop {
             unsafe { tks_closed() };
             match unsafe { tks_menu_action() } {
@@ -164,6 +164,7 @@ fn receive_once() -> Result<()> {
             };
             share::connect(peer, mode, &tx, &cancel, &mut output)
         });
+        let mut guest = peer.guest_number().unwrap_or(0) as i32;
         let mut stopped = false;
         while !worker.is_finished() {
             if let Ok(n) = rx.recv_timeout(Duration::from_millis(30)) {
@@ -183,12 +184,13 @@ fn receive_once() -> Result<()> {
                             break;
                         }
                     }
+                    Notice::GuestNumber(n) => guest = n as i32,
                     Notice::Live(_) => {
                         let msg = format!(
                             "Connected to {}. Waiting for the host to switch.",
                             peer.addr.ip()
                         );
-                        unsafe { tks_status(string(&msg).as_ptr(), 1) };
+                        unsafe { tks_status(string(&msg).as_ptr(), 1, guest) };
                     }
                     _ => {}
                 }
@@ -202,7 +204,7 @@ fn receive_once() -> Result<()> {
                         peer.addr.ip()
                     )
                 };
-                unsafe { tks_status(string(&msg).as_ptr(), if active { 2 } else { 1 }) };
+                unsafe { tks_status(string(&msg).as_ptr(), if active { 2 } else { 1 }, guest) };
             }
             if unsafe { tks_closed() } != 0 {
                 stopped = true;

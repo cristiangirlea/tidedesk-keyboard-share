@@ -62,18 +62,20 @@ static void addCommand(NSMenu *menu, NSString *label, NSInteger tag) {
     item.tag = tag;
     item.target = receiverMenu;
 }
-void tks_status(const char *message, int state) {
+void tks_status(const char *message, int state, int guest) {
     @autoreleasepool {
         if (!receiverMenu) {
             receiverMenu = [TKSReceiverMenu new];
-            receiverItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+            receiverItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
         }
         NSString *status = text(message);
         NSArray *symbols = @[@"circle.dashed", @"pause.circle", @"keyboard"];
         NSArray *fallback = @[@"○", @"Ⅱ", @"⌨"];
         NSStatusBarButton *button = receiverItem.button;
         button.image = [NSImage imageWithSystemSymbolName:symbols[state] accessibilityDescription:status];
-        button.title = button.image ? @"" : fallback[state];
+        button.imagePosition = NSImageLeading;
+        NSString *number = guest >= 1 ? [NSString stringWithFormat:@"%d",guest] : @"";
+        button.title = button.image ? number : [fallback[state] stringByAppendingString:number];
         button.toolTip = status;
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:status action:nil keyEquivalent:@""];

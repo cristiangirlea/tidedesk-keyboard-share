@@ -16,7 +16,7 @@ unsafe extern "C" {
     fn tks_host_access() -> i32;
     fn tks_host_poll() -> i32;
     fn tks_host_message(text: *const c_char);
-    fn tks_host_peer(slot: i32, name: *const c_char, mode: u8, context: *mut c_void);
+    fn tks_host_peer(slot: i32, number: u32, name: *const c_char, mode: u8, context: *mut c_void);
     fn tks_host_remove(slot: i32);
     fn tks_host_local();
     fn tks_host_close();
@@ -55,31 +55,63 @@ struct Session {
     worker: thread::JoinHandle<Result<()>>,
     name: String,
     live: bool,
+    number: u32,
 }
-fn start(slot: usize) -> Session {
+fn start(slot: usize, enrolled: bool) -> Session {
     let cancel = Arc::new(AtomicBool::new(false));
     let (input, events) = mpsc::sync_channel(512);
     let (tx, notices) = mpsc::channel();
     let stop = cancel.clone();
-    let worker = thread::spawn(move || net::host(slot, &tx, &stop, events));
+    let worker = thread::spawn(move || {
+        if !enrolled {
+            return net::host(slot, &tx, &stop, events);
+        }
+        let home = std::env::var_os("HOME").ok_or_else(|| anyhow!("Home directory unavailable"))?;
+        let dir = std::path::PathBuf::from(home).join(".config/tidedesk-keyboard-share/slot3");
+        let cert = net::enrollment::peer(&dir)?;
+        let id = net::enrollment::identity(&dir)?;
+        tx.send(Notice::GuestNumber(net::guest_numbers::number_for(
+            cert.as_ref(),
+            3,
+        )?))?;
+        tx.send(Notice::Remote("Windows test laptop".into()))?;
+        net::remembered::host(
+            "0.0.0.0:48389".parse()?,
+            &id,
+            &cert,
+            net::Mode(3),
+            &tx,
+            &stop,
+            events,
+        )
+    });
     Session {
         queue: Box::new(OutputQueue { input, cancel }),
         notices,
         worker,
         name: String::new(),
         live: false,
+        number: (slot + 1) as u32,
     }
 }
 fn message(s: &str) {
     unsafe { tks_host_message(string(s).as_ptr()) }
 }
 pub(super) fn run() -> Result<()> {
-    let mut slots: [Option<Session>; 4] = Default::default();
+    let mut slots: Vec<Option<Session>> = vec![None, None, None];
     unsafe { tks_host_open() };
-    if unsafe { tks_host_access() } == 0 {
+    let accessibility = unsafe { tks_host_access() };
+    if std::env::args().any(|arg| arg == "--enrolled-test") {
+        eprintln!("Accessibility: {accessibility}");
+    }
+    if accessibility == 0 {
         message(
             "In Privacy & Security, allow TideDesk Keyboard Share under Device Control and Data Access (Accessibility on older Macs).",
         );
+    }
+    let enrolled_test = std::env::args().any(|arg| arg == "--enrolled-test");
+    if enrolled_test {
+        slots[2] = Some(start(2, true));
     }
     loop {
         let action = unsafe { tks_host_poll() };
@@ -90,13 +122,13 @@ pub(super) fn run() -> Result<()> {
             if slots.iter().flatten().any(|s| !s.live) {
                 message("Already visible for pairing.");
             } else if let Some(i) = slots.iter().position(Option::is_none) {
-                slots[i] = Some(start(i));
+                slots[i] = Some(start(i, false));
             } else {
-                message("Disconnect a computer to pair another.");
+                slots.push(Some(start(slots.len(), false)));
             }
         }
-        if (10..14).contains(&action)
-            && let Some(s) = &slots[(action - 10) as usize]
+        if action >= 10
+            && let Some(Some(s)) = slots.get((action - 10) as usize)
         {
             s.queue.cancel.store(true, Ordering::Release);
         }
@@ -118,11 +150,13 @@ pub(super) fn run() -> Result<()> {
                         } != 0;
                         let _ = reply.send(yes);
                     }
+                    Notice::GuestNumber(n) => s.number = n,
                     Notice::Live(mode) => {
                         s.live = true;
                         unsafe {
                             tks_host_peer(
                                 index as i32,
+                                s.number,
                                 string(&s.name).as_ptr(),
                                 mode.0,
                                 (&mut *s.queue as *mut OutputQueue).cast(),

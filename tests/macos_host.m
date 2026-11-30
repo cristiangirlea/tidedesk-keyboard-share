@@ -21,7 +21,7 @@ static void check(TKSHost *host,CGEventRef event,CGEventType type,BOOL routed,in
 static void checkRepeatedCapture(TKSHost *host) {
     host->active = -1;
     for (unsigned mode = 1; mode <= 3; mode++) {
-        host->modes[0] = mode;
+        host->devices[0].mode = mode;
         for (int cycle = 0; cycle < 4; cycle++) {
             [host toggle:0];
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
@@ -37,13 +37,13 @@ static void checkRepeatedCapture(TKSHost *host) {
 
 int main(int argc, char **argv){
     @autoreleasepool{
-        TKSHost *host=[TKSHost new]; host->queues[0]=(__bridge void *)host;
+        TKSHost *host=[TKSHost new]; host->devices=[NSMutableArray arrayWithObject:[TKSDevice new]]; host->devices[0].queue=(__bridge void *)host;
         CGEventRef key=CGEventCreateKeyboardEvent(NULL,kVK_ANSI_A,true);
         CGEventRef pointer=CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,CGPointMake(10,10),kCGMouseButtonLeft);
         CGEventSetIntegerValueField(pointer,kCGMouseEventDeltaX,7);
         CGEventSetIntegerValueField(pointer,kCGMouseEventDeltaY,-4);
         for(int mode=1;mode<=3;mode++){
-            host->modes[0]=mode; host->active=0;
+            host->devices[0].mode=mode; host->active=0;
             check(host,key,kCGEventKeyDown,mode&1,1,kVK_ANSI_A,1);
             check(host,key,kCGEventKeyUp,mode&1,1,kVK_ANSI_A,0);
             check(host,pointer,kCGEventMouseMoved,(mode&2)!=0,2,7,-4);
@@ -58,7 +58,7 @@ int main(int argc, char **argv){
         }
         for (unsigned mode = 1; mode <= 3; mode++) {
             host->active = 0;
-            host->modes[0] = mode;
+            host->devices[0].mode = mode;
             for (int accepted = 0; accepted <= 1; accepted++) {
                 acceptInput = accepted;
                 check(host,pointer,kCGEventMouseMoved,(mode & 2)!=0,2,7,-4);
@@ -77,6 +77,14 @@ int main(int argc, char **argv){
                 }
             }
         }
+        host->active = 0;
+        host->devices[0].mode = 3;
+        host->lastSourcePID = 42;
+        host->lastSourceIsRemote = YES;
+        CGEventSetIntegerValueField(key,kCGEventSourceUnixProcessID,42);
+        CGEventSetIntegerValueField(pointer,kCGEventSourceUnixProcessID,42);
+        check(host,key,kCGEventKeyDown,false,0,0,0);
+        check(host,pointer,kCGEventMouseMoved,false,0,0,0);
         if (argc == 2 && strcmp(argv[1], "--live-tap") == 0) checkRepeatedCapture(host);
         host->active = 0;
         [host advertise];

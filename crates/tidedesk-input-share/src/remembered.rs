@@ -1,0 +1,213 @@
+//! Reconnect two explicitly enrolled devices. Callers supply the peer certificate
+//! from their protected enrollment store. Discovery data is never a trust source.
+use super::*;
+use rustls::server::WebPkiClientVerifier;
+
+const NUMBERED: &[u8] = b"tidedesk-input/enrolled/2";
+const PROTOCOL: &[u8] = b"tidedesk-input/enrolled/1";
+
+pub struct Identity {
+    pub certificate: CertificateDer<'static>,
+    pub private_key: PrivatePkcs8KeyDer<'static>,
+}
+
+fn roots(peer: &CertificateDer<'static>) -> Result<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    roots.add(peer.clone())?;
+    Ok(roots)
+}
+
+fn server(identity: &Identity, peer: &CertificateDer<'static>) -> Result<ServerConfig> {
+    let verifier = WebPkiClientVerifier::builder(Arc::new(roots(peer)?)).build()?;
+    let mut tls = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![identity.certificate.clone()],
+            identity.private_key.clone_key().into(),
+        )?;
+    tls.alpn_protocols = vec![NUMBERED.to_vec(), PROTOCOL.to_vec()];
+    Ok(tls)
+}
+
+fn client(identity: &Identity, peer: &CertificateDer<'static>) -> Result<ClientConfig> {
+    let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots(peer)?)
+        .with_client_auth_cert(
+            vec![identity.certificate.clone()],
+            identity.private_key.clone_key().into(),
+        )?;
+    tls.alpn_protocols = vec![NUMBERED.to_vec(), PROTOCOL.to_vec()];
+    Ok(tls)
+}
+
+/// The host grants an enrolled receiver exactly the configured peripheral types.
+pub fn host(
+    addr: SocketAddr,
+    identity: &Identity,
+    peer: &CertificateDer<'static>,
+    mode: Mode,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    events: Receiver<Input>,
+) -> Result<()> {
+    ensure!((1..=3).contains(&mode.0), "Invalid device selection");
+    let endpoint = quic::server_endpoint(addr, server(identity, peer)?)?;
+    serve(
+        quic::accept(endpoint, cancel)?,
+        peer,
+        mode,
+        tx,
+        cancel,
+        events,
+    )
+}
+
+fn serve(
+    mut wire: quic::Wire,
+    peer: &CertificateDer<'static>,
+    mode: Mode,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    events: Receiver<Input>,
+) -> Result<()> {
+    wire.check_leaf(peer)?;
+    ensure!(
+        read::<1>(&mut wire)? == [mode.0],
+        "Saved device permissions differ"
+    );
+    send(&mut wire, &[mode.0])?;
+    if wire.protocol().as_deref() == Some(NUMBERED) {
+        let n = guest_numbers::number_for(peer.as_ref(), 0)?;
+        send(&mut wire, &n.to_be_bytes())?;
+        tx.send(Notice::GuestNumber(n))?;
+    }
+    tx.send(Notice::Live(mode))?;
+    let (reader, writer) = wire.halves();
+    stream_events(reader, writer, events, tx, cancel, true)
+}
+
+/// The receiver dials the enrolled host. A changed host fails authentication
+/// before the supplied output receives any event.
+pub fn connect(
+    addr: SocketAddr,
+    identity: &Identity,
+    peer: &CertificateDer<'static>,
+    mode: Mode,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    out: &mut impl Output,
+) -> Result<()> {
+    ensure!((1..=3).contains(&mode.0), "Invalid device selection");
+    let mut wire = quic::dial_tls(addr, client(identity, peer)?, cancel)?;
+    wire.check_leaf(peer)?;
+    send(&mut wire, &[mode.0])?;
+    ensure!(
+        read::<1>(&mut wire)? == [mode.0],
+        "Saved device permissions differ"
+    );
+    if wire.protocol().as_deref() == Some(NUMBERED) {
+        let n = u32::from_be_bytes(read::<4>(&mut wire)?);
+        ensure!(n != 0, "Invalid guest number");
+        out.guest_number(n);
+        tx.send(Notice::GuestNumber(n))?;
+    }
+    tx.send(Notice::Live(mode))?;
+    receive_stream(&mut wire, mode, cancel, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn identity() -> Identity {
+        let g = rcgen::generate_simple_self_signed(vec!["keyboard.local".into()]).unwrap();
+        Identity {
+            certificate: g.cert.der().clone(),
+            private_key: g.key_pair.serialize_der().into(),
+        }
+    }
+
+    #[derive(Default)]
+    struct Sink(Vec<Input>);
+    impl Output for Sink {
+        fn apply(&mut self, event: Input) -> Result<()> {
+            self.0.push(event);
+            Ok(())
+        }
+    }
+
+    fn session(
+        host: &Identity,
+        receiver: &Identity,
+        expected_host: &Identity,
+        expected_receiver: &Identity,
+        receiver_mode: Mode,
+    ) -> Result<(bool, Sink)> {
+        let endpoint = quic::server_endpoint(
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            server(host, &expected_receiver.certificate)?,
+        )?;
+        let addr = endpoint.local_addr()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, _notices) = mpsc::channel();
+        let (queue, events) = mpsc::sync_channel(4);
+        queue.send(Input::Activate)?;
+        queue.send(Input::Key(0x39, true))?;
+        queue.send(Input::Release)?;
+        drop(queue);
+        let mut sink = Sink::default();
+        let success = thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                serve(
+                    quic::accept(endpoint, &cancel)?,
+                    &expected_receiver.certificate,
+                    Mode(3),
+                    &tx,
+                    &cancel,
+                    events,
+                )
+            });
+            let _ = connect(
+                addr,
+                receiver,
+                &expected_host.certificate,
+                receiver_mode,
+                &tx,
+                &cancel,
+                &mut sink,
+            );
+            cancel.store(true, Ordering::Release);
+            server.join().unwrap().is_ok()
+        });
+        Ok((success, sink))
+    }
+
+    #[test]
+    fn reconnect_after_endpoint_restart() -> Result<()> {
+        let mac = identity();
+        let laptop = identity();
+        for _ in 0..2 {
+            let (accepted, sink) = session(&mac, &laptop, &mac, &laptop, Mode(3))?;
+            assert!(accepted);
+            assert!(sink.0.contains(&Input::Key(0x39, true)));
+            assert!(sink.0.contains(&Input::Key(0x39, false)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changed_identity_or_permissions_cannot_deliver_input() -> Result<()> {
+        let mac = identity();
+        let laptop = identity();
+        let stranger = identity();
+        for (host, receiver, mode) in [
+            (&stranger, &laptop, Mode(3)),
+            (&mac, &stranger, Mode(3)),
+            (&mac, &laptop, Mode(1)),
+        ] {
+            let (accepted, sink) = session(host, receiver, &mac, &laptop, mode)?;
+            assert!(!accepted);
+            assert!(sink.0.is_empty());
+        }
+        Ok(())
+    }
+}

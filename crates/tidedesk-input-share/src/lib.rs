@@ -3,11 +3,16 @@
 //! respective computer and submit the user's decision through its response channel.
 //! A host supplies [Input] events. A connecting peer supplies an [Output] implementation.
 //! Setting [Cancel] ends an operation. Each new connection requires fresh approval.
+pub mod enrollment;
+pub mod guest_numbers;
+pub mod hid;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 mod quic;
+pub mod remembered;
+pub mod session_output;
 #[cfg(windows)]
 pub mod windows;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -43,6 +48,13 @@ pub struct Peer {
     pub addr: SocketAddr,
     cert: Vec<u8>,
 }
+impl Peer {
+    /// Discovery reserves four consecutive ports for the host's guest slots.
+    pub fn guest_number(&self) -> Option<usize> {
+        let slot = self.addr.port().checked_sub(PORT)?;
+        (1..=4).contains(&slot).then_some(usize::from(slot))
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mode(pub u8);
 impl Mode {
@@ -65,6 +77,7 @@ pub enum Notice {
     Found(Peer),
     Compare(String, Mode, Sender<bool>),
     Live(Mode),
+    GuestNumber(u32),
     Remote(String),
     Latency(u128, u128),
     Status(String),
@@ -81,7 +94,7 @@ pub enum Input {
     Wheel(i16),
 }
 impl Input {
-    fn encode(self) -> [u8; 5] {
+    pub fn encode(self) -> [u8; 5] {
         let (kind, a, b) = match self {
             Self::Idle => (0, 0, 0),
             Self::Activate => (6, 0, 0),
@@ -95,7 +108,7 @@ impl Input {
         let [b0, b1] = b.to_be_bytes();
         [kind, a0, a1, b0, b1]
     }
-    fn decode(buf: [u8; 5], mode: Mode) -> Result<Self> {
+    pub fn decode(buf: [u8; 5], mode: Mode) -> Result<Self> {
         let a = u16::from_be_bytes([buf[1], buf[2]]);
         let b = u16::from_be_bytes([buf[3], buf[4]]);
         Ok(match buf[0] {
@@ -113,6 +126,10 @@ impl Input {
     }
 }
 pub trait Output {
+    fn guest_number(&mut self, _number: u32) {}
+    fn idle(&mut self) -> Result<()> {
+        Ok(())
+    }
     fn route_changed(&mut self, _active: bool) {}
     fn apply(&mut self, event: Input) -> Result<()>;
 
@@ -448,7 +465,7 @@ fn receive_stream(
                             buttons.remove(&b);
                         }
                     }
-                    Input::Idle => {}
+                    Input::Idle => out.idle()?,
                     _ => out.apply(event)?,
                 }
             }
@@ -497,6 +514,13 @@ fn receive(
     s.limit = Duration::from_secs(65);
     approve(&mut s, tx, cancel, code, mode)?;
     s.limit = IO;
+    if s.numbered() {
+        send(&mut s, &guest_numbers::local_id()?)?;
+        let n = u32::from_be_bytes(read::<4>(&mut s)?);
+        ensure!(n != 0, "Invalid guest number");
+        out.guest_number(n);
+        tx.send(Notice::GuestNumber(n))?;
+    }
     tx.send(Notice::Live(mode))?;
     receive_stream(&mut s, mode, cancel, out)
 }
@@ -506,14 +530,32 @@ pub fn host(
     cancel: &Cancel,
     events: Receiver<Input>,
 ) -> Result<()> {
-    ensure!(slot < 4, "Device slot must be in the range 0..4");
-    let port = PORT + 1 + slot as u16;
-    let (ep, cert) = quic::listener((Ipv4Addr::UNSPECIFIED, port).into())?;
+    // Multiplex additional QUIC sessions on the fourth existing firewall port.
+    type Listener = (quinn::Endpoint, Vec<u8>);
+    static SHARED: std::sync::Mutex<std::sync::Weak<Listener>> =
+        std::sync::Mutex::new(std::sync::Weak::new());
+    let preferred_port = PORT + 1 + slot.min(3) as u16;
+    let open = |port| quic::listener((Ipv4Addr::UNSPECIFIED, port).into()).map(Arc::new);
+    let shared = || -> Result<Arc<Listener>> {
+        let mut weak = SHARED.lock().map_err(|_| anyhow!("Listener unavailable"))?;
+        if let Some(endpoint) = weak.upgrade() {
+            return Ok(endpoint);
+        }
+        let endpoint = open(PORT + 4)?;
+        *weak = Arc::downgrade(&endpoint);
+        Ok(endpoint)
+    };
+    let listener = if slot >= 3 {
+        shared()?
+    } else {
+        open(preferred_port).or_else(|_| shared())?
+    };
+    let (ep, cert) = listener.as_ref();
     let discovery =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).context("Discovery port in use")?;
     discovery.set_read_timeout(Some(Duration::from_millis(200)))?;
     let name = computer_name();
-    let msg = advert(port, &cert, &name);
+    let msg = advert(ep.local_addr()?.port(), cert, &name);
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     let worker = thread::spawn(move || {
@@ -532,13 +574,11 @@ pub fn host(
         tx.send(Notice::Status(
             "Visible for two minutes. On the laptop choose Search hosts.".into(),
         ))?;
-        let wire = quic::accept(ep, cancel)?;
-        done.store(true, Ordering::Release);
-        send_inputs(wire, tx, cancel, events)
+        quic::accept(ep.clone(), cancel)
     })();
     done.store(true, Ordering::Release);
     let _ = worker.join();
-    result
+    send_inputs_numbered(result?, tx, cancel, events, u32::try_from(slot + 1)?)
 }
 pub fn connect(
     p: &Peer,
@@ -549,11 +589,21 @@ pub fn connect(
 ) -> Result<()> {
     receive(quic::dial(p, cancel)?, mode, tx, cancel, out)
 }
+#[cfg(test)]
 fn send_inputs(
+    s: quic::Wire,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    events: Receiver<Input>,
+) -> Result<()> {
+    send_inputs_numbered(s, tx, cancel, events, 1)
+}
+fn send_inputs_numbered(
     mut s: quic::Wire,
     tx: &Sender<Notice>,
     cancel: &Cancel,
     events: Receiver<Input>,
+    preferred: u32,
 ) -> Result<()> {
     let mode = Mode(read::<1>(&mut s)?[0]);
     ensure!((1..=3).contains(&mode.0), "Unknown device choice");
@@ -575,6 +625,12 @@ fn send_inputs(
     s.limit = Duration::from_secs(65);
     approve(&mut s, tx, cancel, code, mode)?;
     s.limit = IO;
+    if s.numbered() {
+        let id = read::<32>(&mut s)?;
+        let n = guest_numbers::number_for(&id, preferred)?;
+        send(&mut s, &n.to_be_bytes())?;
+        tx.send(Notice::GuestNumber(n))?;
+    }
     tx.send(Notice::Live(mode))?;
     let reports_route = s.reports_route();
     let (reader, writer) = s.halves();

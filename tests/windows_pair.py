@@ -2,6 +2,7 @@
 import ctypes
 import os
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -22,6 +23,7 @@ if not interactive:
     if not desk or not user.SetThreadDesktop(ctypes.c_void_p(desk)):
         raise ctypes.WinError(ctypes.get_last_error())
 processes = []
+qa_profiles = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 
 
 def wait(check, description, seconds=15):
@@ -38,7 +40,9 @@ def launch(name=None):
     info = win32process.STARTUPINFO()
     if not interactive:
         info.lpDesktop = desktop_name
-    env = dict(os.environ, COMPUTERNAME=name) if name else None
+    env = dict(os.environ, LOCALAPPDATA=str(Path(qa_profiles.name)/(name or "Host")))
+    if name:
+        env["COMPUTERNAME"]=name
     proc, _, pid, _ = win32process.CreateProcess(str(exe), None, None, None, False, 0, env, None, info)
     processes.append(proc)
 
@@ -64,7 +68,11 @@ def click(window, id_):
 
 
 def label(window, id_=110):
-    return win32gui.GetWindowText(child(window, id_))
+    hwnd=child(window,id_)
+    length=win32gui.SendMessage(hwnd,win32con.WM_GETTEXTLENGTH,0,0)
+    text=ctypes.create_unicode_buffer(length+256)
+    user.SendMessageW(ctypes.c_void_p(hwnd),win32con.WM_GETTEXT,len(text),ctypes.byref(text))
+    return text.value
 
 
 def pair(host, peer, slot, with_mouse=False):
@@ -79,7 +87,7 @@ def pair(host, peer, slot, with_mouse=False):
     expected = "keyboard and mouse" if with_mouse else "keyboard"
     assert f"allowing {expected}." in label(peer)
     click(host, 107)
-    shortcut = f"Ctrl+Alt+{slot}"
+    shortcut = f"Ctrl+Alt+{slot}" if slot else "Guest 1    "
     assert shortcut not in label(host, 112)
     click(peer, 107)
     wait(lambda: shortcut in label(host, 112), "Both approvals did not open the slot")
@@ -173,14 +181,15 @@ def check_shortcut_conflict():
     try:
         host = launch()
         peer = launch("Receiver-B")
-        pair(host, peer, 2, with_mouse=True)
+        pair(host, peer, 0, with_mouse=True)
         assert "Ctrl+Alt+1" not in label(host, 112)
         click(peer, 108)
-        wait(lambda: "Ctrl+Alt+2" not in label(host, 112), "Disconnected shortcut stayed assigned")
+        wait(lambda: "Guest 1    " not in label(host,112),"Guest stayed connected")
 
         click(host, 102)
         wait(lambda: "Visible for" in label(host), "Host failed to advertise")
-        assert not user.RegisterHotKey(None, 7202, modifiers, ord("2")), "Pending shortcut was not reserved"
+        assert user.RegisterHotKey(None, 7202, modifiers, ord("2")), "Pairing claimed another guest shortcut"
+        user.UnregisterHotKey(None,7202)
         click(host, 108)
         wait(lambda: win32gui.IsWindowEnabled(child(host, 102)), "Host did not stop")
         assert user.RegisterHotKey(None, 7202, modifiers, ord("2")), "Cancelled pairing kept the shortcut"
@@ -191,6 +200,74 @@ def check_shortcut_conflict():
 
 
 try:
+    if "--multi-guest" in sys.argv or "--shortcut-owner" in sys.argv:
+        import tempfile
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profiles:
+            def machine(name):
+                os.environ["LOCALAPPDATA"] = str(Path(profiles) / name)
+                return launch(name)
+            sender = machine("Host")
+            guests = []
+            def connect_number(window, n):
+                click(sender, 102)
+                wait(lambda: "Visible for" in label(sender), "Host did not advertise: " + label(sender))
+                click(window, 101)
+                wait(lambda: win32gui.IsWindowEnabled(child(window, 104)), "Discovery failed")
+                click(window, 104)
+                wait(lambda: len(label(sender, 111)) == 14 and label(sender, 111) == label(window, 111), "Code mismatch")
+                click(sender, 107)
+                click(window, 107)
+                wait(lambda: f"Guest {n}    " in label(sender, 112), f"Guest {n} did not connect")
+            last=3 if "--shortcut-owner" in sys.argv else 12
+            for n in range(1,last+1):
+                receiver = machine(f"Machine-{n}")
+                connect_number(receiver,n)
+                guests.append(receiver)
+            if "--shortcut-owner" in sys.argv:
+                switch(sender,3,"Sharing keyboard with Machine-3")
+                switch(sender,3,"local")
+                click(sender,117)
+                combo=child(sender,118)
+                idx=win32gui.SendMessage(combo,win32con.CB_FINDSTRING,-1,"Machine-1")
+                assert idx>=0
+                win32gui.SendMessage(combo,win32con.CB_SETCURSEL,idx,0)
+                win32gui.SendMessage(sender,win32con.WM_COMMAND,118|(win32con.CBN_SELCHANGE<<16),combo)
+                win32gui.SendMessage(child(sender,119),win32con.CB_SETCURSEL,2,0)
+                click(sender,122)
+                wait(lambda:"Settings saved" in label(sender),"Could not transfer shortcut: "+label(sender))
+                click(sender,117)
+                switch(sender,3,"Sharing keyboard with Machine-1")
+                switch(sender,3,"local")
+                click(sender,108)
+                wait(lambda:not win32gui.IsWindowEnabled(child(sender,109)),"Host did not stop")
+                win32gui.PostMessage(sender,win32con.WM_COMMAND,4091,0)
+                wait(lambda:not win32gui.IsWindow(sender),"Host did not exit")
+                sender=machine("Host")
+                connect_number(guests[2],3)
+                assert "Ctrl+Alt+3" not in label(sender,112), label(sender,112)
+                connect_number(guests[0],1)
+                switch(sender,3,"Sharing keyboard with Machine-1")
+                print("Default guest 3, direct transfer to guest 1, offline reservation and restoration after host restart passed.")
+                sys.exit(0)
+            win32gui.PostMessage(sender,win32con.WM_APP+42,11,0)
+            wait(lambda:"Sharing keyboard with Machine-12" in label(sender),"Tray selection failed")
+            win32gui.PostMessage(sender,win32con.WM_APP+42,11,0)
+            wait(lambda:"local" in label(sender),"Returning input failed")
+            click(guests[2],108)
+            click(guests[11],108)
+            wait(lambda:"Machine-12" not in label(sender,112) and "Machine-3 " not in label(sender,112),"Disconnect failed")
+            connect_number(guests[11],12)
+            connect_number(guests[2],3)
+            click(sender,108)
+            wait(lambda: not win32gui.IsWindowEnabled(child(sender,109)),"Host sessions did not stop")
+            win32gui.PostMessage(sender,win32con.WM_COMMAND,4091,0)
+            wait(lambda: not win32gui.IsWindow(sender),"Host did not quit")
+            sender=machine("Host")
+            receiver=machine("Machine-12")
+            connect_number(receiver,12)
+            assert "guest 12" in label(receiver).lower(), label(receiver)
+            print("12 simultaneous Windows guests, menu routing, reordered reconnections, and guest 12 after restarting both apps passed.")
+        sys.exit(0)
     if "--settings" in sys.argv:
         import tempfile
         settings_root = tempfile.TemporaryDirectory()
@@ -225,7 +302,7 @@ try:
         sys.exit(0)
     if "--shortcut-conflict" in sys.argv:
         check_shortcut_conflict()
-        print("Paired with slot 2 while another app owned slot 1; cancellation released the reservation.")
+        print("Unavailable default remained unassigned; pending pairing left other shortcuts free.")
         sys.exit(0)
     sender = launch()
     receiver = launch("Receiver-A")
@@ -253,7 +330,7 @@ try:
     print("Three Windows processes: host discovery, bilateral approval, switching A/B/A/local, independent disconnect and slot reuse passed.")
 except Exception:
     if "sender" in globals():
-        print("Sender:", label(sender), "Receiver:", label(receiver), flush=True)
+        print("Sender:", label(sender), label(sender,112), "Receiver:", label(receiver), flush=True)
     raise
 finally:
     for proc in processes:

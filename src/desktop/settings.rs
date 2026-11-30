@@ -1,6 +1,7 @@
+use super::profiles::{Profile, Profiles};
 use super::*;
 use anyhow::{Context, ensure};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 pub(super) const NAV: i32 = 117;
 pub(super) const COMPUTER: i32 = 118;
@@ -44,6 +45,7 @@ pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, 
                 wide(&format!("Ctrl+Alt+{digit}")).as_ptr() as isize,
             );
         }
+        SendDlgItemMessageW(w, SHORTCUT, CB_ADDSTRING, 0, wide("None").as_ptr() as isize);
         button(KEYS, "Keyboard", BS_AUTOCHECKBOX as u32);
         button(POINTER, "Mouse", BS_AUTOCHECKBOX as u32);
         button(SAVE, "Save settings", 0);
@@ -51,27 +53,12 @@ pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, 
     }
 }
 
-fn directory() -> Result<PathBuf> {
+pub(super) fn directory() -> Result<PathBuf> {
     Ok(PathBuf::from(
         std::env::var_os("LOCALAPPDATA").context("Local settings directory unavailable")?,
     )
     .join("TideDesk Keyboard Share")
     .join("Computers"))
-}
-fn file(name: &str) -> Result<PathBuf> {
-    let key: String = name.bytes().map(|c| format!("{c:02x}")).collect();
-    ensure!(!key.is_empty() && key.len() < 240, "Invalid computer name");
-    Ok(directory()?.join(format!("{key}.profile")))
-}
-fn read(name: &str) -> Option<(usize, Mode)> {
-    let data = fs::read_to_string(file(name).ok()?).ok()?;
-    let mut lines = data.lines();
-    if lines.next()? != name {
-        return None;
-    }
-    let digit = lines.next()?.parse().ok()?;
-    let mode = lines.next()?.parse().ok()?;
-    ((1..=9).contains(&digit) && mode <= 3).then_some((digit, Mode(mode)))
 }
 impl App {
     pub(super) fn switch_digit(&mut self, digit: usize) -> bool {
@@ -92,30 +79,53 @@ impl App {
             return Ok(());
         }
         ensure!(
-            !self.slots.iter().flatten().any(|d| d.digit == digit)
-                && self.joining != Some(digit - 1),
+            digit == 0 || (!self.slots.iter().flatten().any(|d| d.digit == digit)),
             "Shortcut already in use"
         );
         unsafe {
             ensure!(
-                RegisterHotKey(
-                    self.hwnd,
-                    digit as i32,
-                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                    0x30 + digit as u32
-                ) != 0,
+                digit == 0
+                    || RegisterHotKey(
+                        self.hwnd,
+                        digit as i32,
+                        MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                        0x30 + digit as u32
+                    ) != 0,
                 "Shortcut already in use"
             );
-            UnregisterHotKey(self.hwnd, old as i32);
+            if old != 0 {
+                UnregisterHotKey(self.hwnd, old as i32);
+            }
         }
         self.slots[i].as_mut().unwrap().digit = digit;
         Ok(())
     }
     pub(super) fn restore_profile(&mut self, i: usize) {
+        let Ok(profiles) = Profiles::load() else {
+            return;
+        };
         let d = self.slots[i].as_mut().unwrap();
-        if let Some((digit, mode)) = read(&d.name) {
-            d.mode = Mode(mode.0 & d.approved.0);
-            // A shortcut claimed by another app leaves the reserved session shortcut in place.
+        if let Some(p) = profiles.find(d.number, &d.name) {
+            d.mode = Mode(p.mode.0 & d.approved.0);
+        }
+        let digit = profiles.shortcut(d.number, &d.name);
+        let _ = self.bind_digit(i, digit);
+    }
+    fn update_shortcuts(&mut self, profiles: &Profiles) {
+        let changes: Vec<_> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let d = d.as_ref()?;
+                let target = profiles.shortcut(d.number, &d.name);
+                (d.digit != target).then_some((i, target))
+            })
+            .collect();
+        for &(i, _) in &changes {
+            let _ = self.bind_digit(i, 0);
+        }
+        for (i, digit) in changes {
             let _ = self.bind_digit(i, digit);
         }
     }
@@ -126,14 +136,10 @@ impl App {
             .flatten()
             .map(|d| d.name.clone())
             .collect();
-        if let Ok(dir) = directory().and_then(|p| Ok(fs::read_dir(p)?)) {
-            for entry in dir.flatten() {
-                if entry.path().extension().is_some_and(|e| e == "profile")
-                    && let Ok(s) = fs::read_to_string(entry.path())
-                    && let Some(name) = s.lines().next()
-                    && read(name).is_some()
-                {
-                    names.push(name.to_owned())
+        if let Ok(profiles) = Profiles::load() {
+            for p in profiles.0 {
+                if !self.slots.iter().flatten().any(|d| d.number == p.number) {
+                    names.push(p.name);
                 }
             }
         }
@@ -162,7 +168,10 @@ impl App {
     pub(super) fn show_profile(&self) {
         let name = self.profile();
         let live = name.and_then(|n| self.slots.iter().flatten().find(|d| &d.name == n));
-        let saved = name.and_then(|n| read(n));
+        let profiles = Profiles::load().unwrap_or_default();
+        let saved = name
+            .and_then(|n| profiles.find(live.map_or(0, |d| d.number), n))
+            .map(|p| (p.digit, p.mode));
         let (digit, mode) = live
             .map(|d| (d.digit, d.mode))
             .or(saved)
@@ -179,19 +188,39 @@ impl App {
             }
         }
         unsafe {
-            SendDlgItemMessageW(self.hwnd, SHORTCUT, CB_SETCURSEL, digit - 1, 0);
+            SendDlgItemMessageW(
+                self.hwnd,
+                SHORTCUT,
+                CB_SETCURSEL,
+                if digit == 0 { 9 } else { digit - 1 },
+                0,
+            );
         }
         self.text(STATUS,if name.is_none(){"Pair a computer to configure its shortcut and input devices."}else{"The shortcut switches the checked devices. Unchecked devices stay on this PC. F12 returns control here."});
     }
     pub(super) fn change_profile(&mut self, id: i32) -> Result<()> {
         let name = self.profile().cloned().context("Select a computer")?;
-        let path = file(&name)?;
+        let dir = directory()?;
+        fs::create_dir_all(&dir)?;
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("routing.lock"))?;
+        lock.lock()?;
+        let mut profiles = Profiles::load()?;
         let slot = self
             .slots
             .iter()
             .position(|d| d.as_ref().is_some_and(|d| d.name == name));
+        let number = slot
+            .map(|i| self.slots[i].as_ref().unwrap().number)
+            .or_else(|| profiles.find(0, &name).map(|p| p.number))
+            .unwrap_or(0);
         if id == FORGET {
-            fs::remove_file(path)?;
+            profiles.remove(number, &name);
+            profiles.save()?;
+            self.update_shortcuts(&profiles);
             if let Some(i) = slot {
                 if self.selected == i {
                     self.pending = None;
@@ -209,26 +238,33 @@ impl App {
         }
         let digit =
             unsafe { SendDlgItemMessageW(self.hwnd, SHORTCUT, CB_GETCURSEL, 0, 0) + 1 } as usize;
-        ensure!((1..=9).contains(&digit), "Select a shortcut");
+        ensure!((1..=10).contains(&digit), "Select a shortcut");
+        let digit = if digit == 10 { 0 } else { digit };
         let checked = |id| unsafe { SendDlgItemMessageW(self.hwnd, id, BM_GETCHECK, 0, 0) == 1 };
         let mode = Mode(checked(KEYS) as u8 + 2 * checked(POINTER) as u8);
-        let dir = directory()?;
-        fs::create_dir_all(&dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        writeln!(temp, "{name}\n{digit}\n{}", mode.0)?;
-        let previous_digit = slot.map(|i| self.slots[i].as_ref().unwrap().digit);
         if let Some(i) = slot {
             ensure!(
                 mode.0 & !self.slots[i].as_ref().unwrap().approved.0 == 0,
                 "Pair again to approve additional devices"
             );
-            self.bind_digit(i, digit)?;
         }
-        if let Err(e) = temp.persist(path) {
-            if let (Some(i), Some(old)) = (slot, previous_digit) {
-                self.bind_digit(i, old)?;
-            }
-            return Err(e.into());
+        let previous = profiles.clone();
+        profiles.assign(Profile {
+            number,
+            name,
+            digit,
+            mode,
+        });
+        self.update_shortcuts(&profiles);
+        if let Some(i) = slot
+            && self.slots[i].as_ref().unwrap().digit != digit
+        {
+            self.update_shortcuts(&previous);
+            anyhow::bail!("Shortcut unavailable in Windows");
+        }
+        if let Err(e) = profiles.save() {
+            self.update_shortcuts(&previous);
+            return Err(e);
         }
         if let Some(i) = slot {
             if self.selected == i {

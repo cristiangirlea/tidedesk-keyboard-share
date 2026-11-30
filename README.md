@@ -60,7 +60,7 @@ Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Inst
 1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
 2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.
 3. Compare the device choices and three groups of four letters or digits on both screens. Click **Codes match** on each.
-4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. Choose **Host a device** again to pair up to three more receivers. The host lists each connected device and its shortcut. The host skips shortcuts already in use by another app. Slots last for the current connection.
+4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. In the development build, choose **Host a device** again to add another receiver. Updated receivers keep their guest number when both apps restart. Right-click the Windows tray icon or open the Mac menu bar icon to select a connected guest. You can assign shortcuts 1–9 or leave a guest without a shortcut.
 5. **Stop** disconnects all connections on the host. If inbound discovery is blocked, **Allow this LAN** on the host requests a Windows firewall rule for the installed executable and local subnet, UDP 48371–48375.
 
 The host shows median and 95th-percentile acknowledgement times in milliseconds over 32 round trips, including heartbeats and groups of input events. These measure the round trip to the receiver application. Display and peripheral latency are outside that measurement.
