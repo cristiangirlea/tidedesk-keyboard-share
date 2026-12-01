@@ -18,6 +18,24 @@ pub(super) const VK_0: u32 = 0x30;
 pub(super) fn ctrl_alt(modifiers: u8) -> bool {
     modifiers & 3 != 0 && modifiers & 12 != 0 && modifiers & 6 != 0
 }
+/// Shortcut keys held down: M is bit 1, 0 is bit 2. Key repeat must not toggle again.
+pub(super) fn shortcut_bit(vk: u32) -> u8 {
+    match vk {
+        VK_M => 1,
+        VK_0 => 2,
+        _ => 0,
+    }
+}
+/// Records a key change and says whether it is the first press, not a repeat.
+pub(super) fn first_press(held: &mut u8, bit: u8, down: bool) -> bool {
+    let first = down && *held & bit == 0;
+    if down {
+        *held |= bit;
+    } else {
+        *held &= !bit;
+    }
+    first
+}
 /// The keyboard always follows the active guest; only the mouse is chosen per guest.
 pub(super) fn with_keyboard(mode: Mode, approved: Mode) -> Mode {
     Mode((mode.0 | 1) & approved.0)
@@ -405,6 +423,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn holding_a_shortcut_acts_once() {
+        let mut held = 0;
+        let m = shortcut_bit(VK_M);
+        assert!(first_press(&mut held, m, true));
+        assert!(!first_press(&mut held, m, true), "key repeat");
+        assert!(
+            first_press(&mut held, shortcut_bit(VK_0), true),
+            "another key"
+        );
+        assert!(!first_press(&mut held, m, false));
+        assert!(first_press(&mut held, m, true), "pressed again");
+    }
     #[test]
     fn shortcuts_need_ctrl_and_alt_but_not_altgr() {
         assert!(ctrl_alt(1 | 4), "left Ctrl + left Alt");

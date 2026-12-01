@@ -1,0 +1,97 @@
+# Setting up Keyboard Share
+
+Keyboard Share sends one computer's keyboard and mouse (the **host**) to other computers on the same local network (the **guests**). This guide covers every system: what to install, which permissions to allow, and what does not work yet. Each section ends with a prompt you can paste into an AI coding assistant, such as Claude Code or Codex, to have it check the setup with you.
+
+## Before you start
+
+- All computers must be on the same local network. Wi-Fi and Ethernet both work.
+- Mark the network as **private** on Windows (Settings → Network & internet → your network → Network profile type → Private). On a public network Windows blocks the app's ports, unless you choose **Allow this LAN** in the app.
+- A reserved address for the host in your router keeps saved connections working when the router restarts.
+- Pairing shows the same three groups of four letters or digits on both screens. Approve only when they match.
+
+## What works where (0.3.11 for Windows, 0.3.10 for Ubuntu and macOS)
+
+| | Windows | Ubuntu (Wayland) | macOS |
+|---|---|---|---|
+| Host (shares its keyboard and mouse) | Yes | No | Yes |
+| Guest after sign-in | Yes | Yes | Yes |
+| Guest at the sign-in or login screen | Yes, Microsoft Store package | Not yet | Not yet |
+| Reconnects on its own after a restart or update | Yes | Not yet: choose Connect again | Not yet: choose Connect again |
+| Host before anyone signs in on it | No | No | No |
+
+Known limitations:
+
+- The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
+- Ubuntu and Mac guests must reconnect by hand after the host or the guest restarts. They keep their guest number and shortcut.
+- A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
+- Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
+
+## Windows host
+
+1. Install Keyboard Share (Microsoft Store package or the MSI from the releases page).
+2. Open it. On the first start Windows may ask whether the app may use the network: allow **private networks**.
+3. Choose **This computer → Host a device**. The PC is visible for two minutes. Pair each guest (see the guest sections).
+4. Use the computer's shortcut, **Ctrl+Alt+1** to **Ctrl+Alt+9**, to move the keyboard and mouse to a guest. **Ctrl+Alt+0** brings them back.
+5. **Ctrl+Alt+M** turns the mouse off or on for the guest you are on. While it is off, the mouse stays on the host and the keyboard stays on the guest. The choice is remembered per guest.
+6. Change shortcuts in **Settings**. Keyboard Share starts in the notification area when you sign in.
+
+If guests cannot find the host, check that the network is private, or choose **Allow this LAN** once and approve the Windows prompt.
+
+> **Prompt for your AI assistant (Windows host)**
+>
+> I use TideDesk Keyboard Share as a host on this Windows PC. Without changing any setting yourself, check and tell me: the network profile of the active connection (`Get-NetConnectionProfile`), whether an inbound firewall rule allows UDP ports 48371–48375 for TideDeskKeyboardShare.exe (`Get-NetFirewallApplicationFilter` and `Get-NetFirewallPortFilter`), and whether the app is running. If something blocks guests, give me the exact steps or commands to run myself.
+
+## Windows guest
+
+1. Install Keyboard Share on the guest PC and open it.
+2. On the host choose **Host a device**. On the guest choose **Connect**, leave **Keyboard** and **Mouse** ticked, choose **Search hosts**, select the host and choose **Pair selected PC**. Compare the codes and choose **Codes match** on both.
+
+### Use the host at the Windows sign-in screen (optional)
+
+This needs the **Microsoft Store package** on the guest. It works after a restart, before anyone signs in on the guest.
+
+1. In the guest's **Settings**, tick **Allow paired host at Windows sign-in** and choose **Apply sign-in setting**.
+2. The first time, Keyboard Share offers the free **USBip-win2** driver it includes. Install it and restart if the installer asks, then choose **Apply** again.
+3. Approve the confirmation, which shows the host's fingerprint, and the administrator prompt.
+4. After a restart, press the guest's shortcut on the host at the sign-in screen and type the password. **Ctrl+Alt+0** brings control back.
+
+If you pair again later, for example to add the mouse, Settings says that the sign-in setting is out of date. Choose **Apply sign-in setting** once more. To revoke access, untick the box and choose **Apply**.
+
+> **Prompt for your AI assistant (Windows guest)**
+>
+> I use TideDesk Keyboard Share as a guest on this Windows PC and want the host's keyboard at the Windows sign-in screen. Without changing any setting yourself, check and tell me: whether the package `*KeyboardShare*` is installed (`Get-AppxPackage`), whether the service `TideDeskKeyboardShareLogin` is running, whether the USBip-win2 driver service `usbip2_ude` is running, and the last 20 lines of `C:\Windows\System32\config\systemprofile\AppData\Local\TideDeskKeyboardShare\Identity\worker.log` (reading it needs an administrator PowerShell). Explain what the log says and give me the steps to fix anything that blocks it.
+
+## Ubuntu guest (Wayland)
+
+1. Install the `.deb` from the releases page: `sudo apt install ./tidedesk-keyboard-share_*.deb`.
+2. On GNOME, make sure the **AppIndicator** extension is enabled, so the Keyboard Share icon appears in the top bar.
+3. Start **TideDesk Keyboard Share**. Click its icon, choose **Connect**, keep **Keyboard and mouse**, choose **Search hosts**, select the host and choose **Pair**. If the search finds nothing, enter the host's local address when asked.
+4. GNOME asks whether Keyboard Share may control the desktop (**Allow remote interaction**). Allow it. It asks again on each connection.
+5. Compare the codes and choose **Codes match**.
+
+After the host or this computer restarts, choose **Connect** again.
+
+> **Prompt for your AI assistant (Ubuntu guest)**
+>
+> I use TideDesk Keyboard Share as a guest on this Ubuntu computer. Without installing or changing anything yourself, check and tell me: whether the session is Wayland (`echo $XDG_SESSION_TYPE`), whether `tidedesk-keyboard-share` is installed and running, whether `zenity` and `xdg-desktop-portal` are installed, and whether a GNOME AppIndicator extension is enabled (`gnome-extensions list --enabled`). If something is missing, give me the commands to run myself.
+
+## macOS guest or host
+
+1. Install the `.pkg` for your Mac (Apple silicon or Intel) from the releases page and open **TideDesk Keyboard Share**.
+2. Allow it in **System Settings → Privacy & Security → Accessibility**. Without this permission, macOS ignores the keyboard and mouse it receives or shares.
+3. As a guest, choose **Receive on this Mac**, then pair with the host as above.
+4. As a host, choose **Share from this Mac**, then **Pair a computer**. Use **Control+Option+number** to switch and **F12** to return.
+5. Keep the Mac awake: in **System Settings → Energy**, turn on **Prevent automatic sleeping when the display is off**. A sleeping display is fine; a sleeping Mac cannot receive or share.
+
+After the host or this Mac restarts, connect again. Keyboard Share does not work at the Mac login window or at the locked screen's password prompt.
+
+> **Prompt for your AI assistant (macOS)**
+>
+> I use TideDesk Keyboard Share on this Mac. Without changing any setting yourself, check and tell me: whether TideDesk Keyboard Share.app is installed and running (`pgrep -lf "Keyboard Share"`), the sleep settings (`pmset -g`), and how to confirm that it is allowed under Privacy & Security → Accessibility. Give me the steps to fix anything that would stop it from receiving or sharing the keyboard and mouse.
+
+## Troubleshooting
+
+- **The guest cannot find the host:** make the network private on the Windows host, or choose **Allow this LAN** there. Choose **Host a device** again, since visibility lasts two minutes.
+- **Input stops after the host restarted:** Windows guests come back on their own within seconds. Ubuntu and Mac guests need **Connect** again.
+- **Keys go to the wrong computer:** **Ctrl+Alt+0** on a Windows host (F12 on a Mac host) always returns control to the host.
+- **The sign-in screen does not respond on a Windows guest:** wait about 20 seconds after it appears; the first connection after boot can take that long. The guest's `worker.log` (see the Windows guest prompt) says what happened.

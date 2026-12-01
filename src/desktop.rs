@@ -95,6 +95,8 @@ const SECTION: i32 = 114;
 const NAV_HOST: i32 = 115;
 const NAV_CONNECT: i32 = 116;
 const REPAINT: u32 = WM_APP + 43;
+// A shortcut that arrived while a dialog held the app state.
+static PENDING_SHORTCUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 use theme::{BACKGROUND, MUTED, PANEL, SIDEBAR, TEXT};
 #[allow(clippy::too_many_arguments)] // Mirrors the Win32 control placement and styles.
 unsafe fn control(
@@ -485,6 +487,11 @@ impl App {
         login::poll(self);
         self.poll_devices();
         self.poll_listeners();
+        match PENDING_SHORTCUT.swap(0, Ordering::AcqRel) {
+            0 => {}
+            vk if vk == settings::VK_M as usize => self.toggle_mouse(),
+            _ => self.local(),
+        }
         while let Some(msg) = self.updates.as_ref().and_then(|r| r.try_recv().ok()) {
             match msg {
                 Notice::LoginGuest(cert, addr, mode) => {
@@ -751,7 +758,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
         }
         let handled = APP.with(|cell| {
             let Ok(mut app) = cell.try_borrow_mut() else {
-                // A handler is showing the window; paint the background once it returns.
+                // A handler is running: paint the background once it returns, and
+                // keep a shortcut for the next timer tick instead of losing it.
+                if msg == capture::SHORTCUT {
+                    PENDING_SHORTCUT.store(p, Ordering::Release);
+                    return Some(0);
+                }
                 return (msg == WM_ERASEBKGND && PostMessageW(w, REPAINT, 0, 0) != 0).then_some(1);
             };
             let s = app.as_mut()?;

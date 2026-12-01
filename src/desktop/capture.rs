@@ -55,11 +55,13 @@ impl Shortcuts {
         let worker = thread::spawn(move || unsafe {
             let hook =
                 SetWindowsHookExW(WH_KEYBOARD_LL, Some(shortcut), GetModuleHandleW(null()), 0);
+            // Create the message queue before Drop can post WM_QUIT to it.
+            let mut m: MSG = zeroed();
+            PeekMessageW(&mut m, null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
             let _ = ready.send((!hook.is_null()).then(|| GetCurrentThreadId()));
             if hook.is_null() {
                 return;
             }
-            let mut m: MSG = zeroed();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {}
             UnhookWindowsHookEx(hook);
         });
@@ -92,10 +94,15 @@ unsafe extern "system" fn shortcut(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     | (held(VK_LMENU) as u8) << 2
                     | (held(VK_RMENU) as u8) << 3;
                 if settings::ctrl_alt(modifiers) {
-                    if k.flags & LLKHF_UP == 0 {
+                    // Only this hook thread touches the held keys.
+                    static HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+                    let mut held = HELD.load(Ordering::Relaxed);
+                    let bit = settings::shortcut_bit(k.vkCode);
+                    if settings::first_press(&mut held, bit, k.flags & LLKHF_UP == 0) {
                         let window = TARGET.load(Ordering::Acquire) as HWND;
                         PostMessageW(window, SHORTCUT, k.vkCode as usize, 0);
                     }
+                    HELD.store(held, Ordering::Relaxed);
                     return 1;
                 }
             }
@@ -109,6 +116,7 @@ pub(super) struct Hooks {
     origin: POINT,
     anchor: POINT,
     modifiers: u8,
+    held: u8,
 }
 impl Hooks {
     pub(super) fn install(mode: Mode) -> Result<Self> {
@@ -119,6 +127,7 @@ impl Hooks {
                 origin: zeroed(),
                 anchor: zeroed(),
                 modifiers: 0,
+                held: 0,
             };
             let module = GetModuleHandleW(null());
             h.keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
@@ -200,9 +209,12 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     h.modifiers &= !bit;
                 }
                 let ctrl_alt = settings::ctrl_alt(h.modifiers);
+                // Key repeat of a held shortcut acts only once.
+                let first =
+                    settings::first_press(&mut h.held, settings::shortcut_bit(k.vkCode), down);
                 // Ctrl+Alt+0 is this PC, beside Ctrl+Alt+1-9 for the guests.
                 if ctrl_alt && k.vkCode == settings::VK_0 {
-                    if down {
+                    if first {
                         a.local();
                     }
                     return true;
@@ -218,7 +230,7 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return true;
                 }
                 if ctrl_alt && k.vkCode == settings::VK_M {
-                    if down {
+                    if first {
                         a.toggle_mouse();
                     }
                     return true;

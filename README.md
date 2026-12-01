@@ -19,6 +19,8 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 Windows is at preview 0.3.11; Ubuntu and macOS stay at 0.3.10, which pair with it. Preview 0.3.10 also includes an Intel Mac package for testing; its payload was cross-built and checked on Apple silicon. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which includes the sign-in service and offers the USBip-win2 driver it uses. The MSI and the other installers work after sign-in.
 
+**[Setup guide for Windows, Ubuntu and macOS](docs/setup.md)**: what to install and allow on each system, what works where, the known limitations, and prompts for an AI assistant to check a setup.
+
 On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
 Build the Rust Debian package on Ubuntu with Rust, Python 3, dpkg-dev and `sh packaging/native-linux.sh`. Build either Mac package with Rust, Xcode, Python 3, the appropriate Rust target and `sh packaging/native-macos.sh arm64` or `sh packaging/native-macos.sh amd64`.
