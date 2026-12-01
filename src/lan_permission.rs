@@ -58,11 +58,8 @@ pub fn request(window: HWND) -> Result<Outcome> {
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     let found = shown.status.success();
-    let text = String::from_utf8_lossy(&shown.stdout).to_lowercase();
-    let current = found
-        && text.contains(&path.display().to_string().to_lowercase())
-        && text.contains(&format!("{}/32", addr.ip));
-    if current {
+    let text = String::from_utf8_lossy(&shown.stdout);
+    if found && allows(&text, &path.display().to_string(), addr.ip) {
         return Ok(Outcome::AlreadyAllowed);
     }
     let message = if found {
@@ -119,4 +116,38 @@ pub enum Outcome {
     AlreadyAllowed,
     Declined,
     Requested,
+}
+/// Whether `netsh … show rule verbose` output has a rule for this executable and
+/// address. Labels are localized, so only the values are matched.
+fn allows(netsh: &str, exe: &str, ip: Ipv4Addr) -> bool {
+    let text = netsh.to_lowercase();
+    text.lines()
+        .any(|l| l.trim_end().ends_with(&exe.to_lowercase()))
+        && text
+            .lines()
+            .any(|l| l.trim_end().ends_with(&format!(" {ip}/32")))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SHOWN: &str = "Rule Name:   TideDesk Keyboard Share LAN 10.20.30.0/24\r\n\
+        LocalIP:                              10.20.30.52/32\r\n\
+        Program:                              C:\\Program Files\\WindowsApps\\App_1.3.26.0\\App.exe\r\n";
+    #[test]
+    fn existing_rule_matches_only_this_version_and_address() {
+        let ip = Ipv4Addr::new(10, 20, 30, 52);
+        let old = "C:\\Program Files\\WindowsApps\\App_1.3.26.0\\App.exe";
+        let new = "C:\\Program Files\\WindowsApps\\App_1.3.27.0\\App.exe";
+        assert!(allows(SHOWN, old, ip));
+        assert!(allows(&SHOWN.to_uppercase(), old, ip), "case differs");
+        assert!(!allows(SHOWN, new, ip), "an update moved the executable");
+        assert!(
+            !allows(SHOWN, old, Ipv4Addr::new(10, 20, 30, 5)),
+            "the address changed"
+        );
+        assert!(
+            !allows(SHOWN, old, Ipv4Addr::new(10, 20, 30, 2)),
+            "a shorter address"
+        );
+    }
 }

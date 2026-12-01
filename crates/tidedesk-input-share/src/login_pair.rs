@@ -120,6 +120,48 @@ pub fn retry_delay(
 pub fn reset_due(since_last: Option<std::time::Duration>) -> bool {
     since_last.is_none_or(|d| d >= RESET_INTERVAL)
 }
+#[derive(Debug, PartialEq)]
+pub struct NextWorker {
+    pub delay: std::time::Duration,
+    pub reset_controller: bool,
+}
+/// What the service does after a worker ended or was stopped.
+pub fn after_worker(
+    code: Option<i32>,
+    lived: std::time::Duration,
+    previous: std::time::Duration,
+    since_reset: Option<std::time::Duration>,
+) -> NextWorker {
+    NextWorker {
+        // An unreachable or busy host ends workers at once; retry more slowly.
+        delay: retry_delay(previous, lived),
+        reset_controller: code == Some(WORKER_UNCONFIGURED) && reset_due(since_reset),
+    }
+}
+/// Reports that arrive before Windows configured the device. A report carries the
+/// whole state, so each one replaces the last of its kind; sending a backlog later
+/// would replay stale keys or leave one held.
+#[derive(Default)]
+pub struct HeldReports(Vec<Vec<u8>>);
+impl HeldReports {
+    pub fn hold(&mut self, report: &[u8]) {
+        let Some(&id) = report.first() else {
+            return;
+        };
+        let mut state = report.to_vec();
+        // Mouse report 2: keep the buttons, drop the movement.
+        if id == 2 && state.len() > 2 {
+            state[2..].fill(0);
+        }
+        match self.0.iter_mut().find(|h| h[0] == id) {
+            Some(held) => *held = state,
+            None => self.0.push(state),
+        }
+    }
+    pub fn take(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.0)
+    }
+}
 // Windows polls a device's interrupt endpoint only once it is configured, so
 // reports queued before then are dropped instead of ending the session.
 pub fn queue_report<T>(

@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 
 mod capture;
 mod layout;
+mod listeners;
 mod login;
 mod profiles;
 mod settings;
@@ -52,8 +53,8 @@ struct App {
     live: bool,
     active: bool,
     closing: bool,
-    enrolled_listener: Option<(Vec<String>, std::time::Instant)>,
-    enrolled_peer: Option<(String, std::path::PathBuf)>,
+    listeners: Vec<listeners::Listener>,
+    toggles: bool,
     login_guest: Option<login::Grant>,
     login_change: Option<(std::os::windows::io::OwnedHandle, bool)>,
     slots: Vec<Option<Device>>,
@@ -247,8 +248,11 @@ impl App {
                 live: false,
                 active: false,
                 closing: false,
-                enrolled_listener: None,
-                enrolled_peer: None,
+                listeners: listeners::load()
+                    .into_iter()
+                    .map(listeners::Listener::new)
+                    .collect(),
+                toggles: false,
                 login_guest: login::Grant::load().ok(),
                 login_change: None,
                 slots: vec![None],
@@ -269,7 +273,6 @@ impl App {
                 stage: None,
             };
             s.refresh();
-            s.register_toggles();
             s
         }
     }
@@ -290,6 +293,7 @@ impl App {
         idle || (self.settings_page && (id == NAV_HOST) == hosting)
     }
     fn refresh(&mut self) {
+        self.sync_toggles();
         self.update_tray();
         layout::update(self);
         let busy = self.updates.is_some();
@@ -424,7 +428,7 @@ impl App {
                     self.text(
                         STATUS,
                         &format!(
-                            "Sharing {} with {}. F12 returns here.",
+                            "Sharing {} with {}. Ctrl+Alt+0 returns here.",
                             d.mode.label(),
                             d.name
                         ),
@@ -436,7 +440,8 @@ impl App {
         }
     }
     fn show_slots(&self) {
-        let mut lines = vec!["Press a shortcut again to return here, or press F12.".to_owned()];
+        let mut lines =
+            vec!["Press a shortcut again to return here, or press Ctrl+Alt+0.".to_owned()];
         for d in self.slots.iter().flatten() {
             let shortcut = if d.digit == 0 {
                 String::new()
@@ -479,19 +484,7 @@ impl App {
     fn poll(&mut self) {
         login::poll(self);
         self.poll_devices();
-        if self.updates.is_none()
-            && self.slots.iter().all(Option::is_none)
-            && let Some((args, retry_at)) = &mut self.enrolled_listener
-            && std::time::Instant::now() >= *retry_at
-        {
-            // The ended session may hold the port for a moment; retry soon.
-            *retry_at = std::time::Instant::now() + std::time::Duration::from_secs(1);
-            let args = args.clone();
-            if let Err(error) = self.start_enrolled(&args) {
-                self.enrolled_listener = None;
-                self.text(STATUS, &format!("{error:#}"));
-            }
-        }
+        self.poll_listeners();
         while let Some(msg) = self.updates.as_ref().and_then(|r| r.try_recv().ok()) {
             match msg {
                 Notice::LoginGuest(cert, addr, mode) => {
@@ -502,16 +495,17 @@ impl App {
                     self.login_guest = Some(grant);
                 }
                 Notice::LoginHost(dir, addr, mode) => {
-                    let args = vec![
+                    let args = [
                         "--enrolled-host".into(),
                         dir.to_string_lossy().into_owned(),
                         addr.to_string(),
                         self.remote.clone(),
                         mode.0.to_string(),
                     ];
-                    self.enrolled_peer = Some((self.remote.clone(), dir));
-                    Self::save_enrolled(&args);
-                    self.enrolled_listener = Some((args, std::time::Instant::now()));
+                    match listeners::Saved::parse(&args) {
+                        Ok(saved) => self.add_listener(saved),
+                        Err(e) => self.text(STATUS, &format!("{e:#}")),
+                    }
                 }
                 Notice::Found(p) => {
                     let name = format!("{}   ({})", p.name, p.addr.ip());
@@ -630,74 +624,6 @@ impl App {
             self.refresh();
         }
     }
-    // The sign-in listener is saved so it starts again with the app, for a
-    // receiver that dials this host before anyone can sign in on it.
-    fn enrolled_record() -> Option<std::path::PathBuf> {
-        Some(
-            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-                .join("TideDesk Keyboard Share")
-                .join("enrolled-host"),
-        )
-    }
-    fn save_enrolled(args: &[String]) {
-        if let Some(path) = Self::enrolled_record() {
-            let _ = std::fs::create_dir_all(path.parent().unwrap());
-            let _ = std::fs::write(path, args.join("\n"));
-        }
-    }
-    fn load_enrolled() -> Option<Vec<String>> {
-        let text = std::fs::read_to_string(Self::enrolled_record()?).ok()?;
-        let args: Vec<String> = text.lines().map(str::to_owned).collect();
-        (args.first().map(String::as_str) == Some("--enrolled-host")).then_some(args)
-    }
-    pub(super) fn forget_enrolled() {
-        if let Some(path) = Self::enrolled_record() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-    // Explicit host mode for a receiver enrolled over an authenticated channel.
-    fn start_enrolled(&mut self, args: &[String]) -> Result<()> {
-        use anyhow::ensure;
-        use std::{net::SocketAddrV4, path::Path};
-
-        ensure!(
-            matches!(args.len(), 4 | 5),
-            "Expected enrollment directory, local endpoint and device name"
-        );
-        let dir = Path::new(&args[1]);
-        let mode = Mode(args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(3));
-        ensure!((1..=3).contains(&mode.0), "Invalid peripheral selection");
-        let endpoint: SocketAddrV4 = args[2].parse()?;
-        ensure!(endpoint.ip().is_private(), "Choose a local network address");
-        ensure!(
-            (48372..=48375).contains(&endpoint.port()),
-            "Choose a Keyboard Share host port"
-        );
-        let slot = usize::from(endpoint.port() - 48372);
-        let peer = network::enrollment::peer(dir)?;
-        let identity = network::enrollment::identity(dir)?;
-        let number = network::guest_numbers::number_for(peer.as_ref(), (slot + 1) as u32)?;
-        self.joining_number = Some(number as usize);
-        self.slots.resize_with(slot + 1, || None);
-        self.host_page = true;
-        self.joining = Some(slot);
-        self.remote = args[3].clone();
-        let (queue, events) = mpsc::sync_channel(512);
-        self.events = Some(queue);
-        self.text(STATUS, "Waiting for the enrolled receiver...");
-        self.begin(move |notice, cancel| {
-            network::remembered::host(
-                endpoint.into(),
-                &identity,
-                &peer,
-                mode,
-                notice,
-                cancel,
-                events,
-            )
-        });
-        Ok(())
-    }
     fn action(&mut self, id: i32) {
         unsafe {
             match id {
@@ -785,7 +711,6 @@ impl App {
                     });
                 }
                 STOP => {
-                    self.enrolled_listener = None;
                     self.pending = None;
                     for d in self.slots.iter().flatten() {
                         d.cancel.store(true, Ordering::Release);
@@ -939,6 +864,10 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     s.switch_digit(p);
                     Some(0)
                 }
+                WM_HOTKEY if p == settings::HOME as usize => {
+                    s.local();
+                    Some(0)
+                }
                 WM_HOTKEY if p == settings::TOGGLE_MOUSE as usize => {
                     s.toggle_mouse();
                     Some(0)
@@ -980,7 +909,14 @@ pub fn run() {
         }
         let running = FindWindowW(cls.as_ptr(), null());
         if !running.is_null() {
-            if !tray_only {
+            if !args.is_empty() {
+                MessageBoxW(
+                    running,
+                    wide("Keyboard Share is already running. Quit it from the tray, then start it again with these options.").as_ptr(),
+                    wide("TideDesk Keyboard Share").as_ptr(),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            } else if !tray_only {
                 ShowWindow(running, SW_RESTORE);
                 SetForegroundWindow(running);
             }
@@ -1012,20 +948,13 @@ pub fn run() {
             return;
         }
         APP.with(|c| *c.borrow_mut() = Some(App::new(w)));
-        if args.is_empty()
-            && let Some(saved) = App::load_enrolled()
-        {
-            args = saved;
-        }
         if args.first().map(String::as_str) == Some("--enrolled-host") {
             APP.with(|cell| {
                 let mut state = cell.borrow_mut();
                 let app = state.as_mut().unwrap();
-                if let Err(error) = app.start_enrolled(&args) {
-                    app.text(STATUS, &format!("{error:#}"));
-                } else {
-                    app.enrolled_peer = Some((args[3].clone(), (&args[1]).into()));
-                    app.enrolled_listener = Some((args, std::time::Instant::now()));
+                match listeners::Saved::parse(&args) {
+                    Ok(saved) => app.add_listener(saved),
+                    Err(error) => app.text(STATUS, &format!("{error:#}")),
                 }
             });
         }

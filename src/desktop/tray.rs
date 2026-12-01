@@ -73,7 +73,7 @@ impl Tray {
                 let mut pixels =
                     include_bytes!("../../assets/keyboard-share-panel-64.argb").to_vec();
                 number_badge::paint(&mut pixels, 64, n);
-                for p in pixels.chunks_exact_mut(4) {
+                for p in pixels.as_chunks_mut::<4>().0 {
                     let a = u16::from(p[0]);
                     let premul = |v: u8| (u16::from(v) * a / 255) as u8;
                     let bgra = [premul(p[3]), premul(p[2]), premul(p[1]), p[0]];

@@ -208,11 +208,20 @@ mod tests {
         Ok(())
     }
 
+    fn port(n: u16) -> u16 {
+        quic::HOST_PORTS.start() + n
+    }
+
     #[test]
     fn receiver_finds_host_that_moved_to_another_port() -> Result<()> {
-        let (mac, laptop) = (identity(), identity());
+        let (mac, laptop, stranger) = (identity(), identity(), identity());
+        // A different host now holds the saved port; only the pinned one may win.
+        let _impostor = quic::server_endpoint(
+            (Ipv4Addr::LOCALHOST, port(0)).into(),
+            server(&stranger, &laptop.certificate)?,
+        )?;
         let endpoint = quic::server_endpoint(
-            (Ipv4Addr::LOCALHOST, 48374).into(),
+            (Ipv4Addr::LOCALHOST, port(2)).into(),
             server(&mac, &laptop.certificate)?,
         )?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -232,7 +241,7 @@ mod tests {
                     events,
                 )
             });
-            let saved = (Ipv4Addr::LOCALHOST, 48372).into();
+            let saved = (Ipv4Addr::LOCALHOST, port(0)).into();
             let _ = connect(
                 saved,
                 &laptop,
@@ -246,6 +255,25 @@ mod tests {
             let _ = server.join();
         });
         assert!(sink.0.contains(&Input::Key(0x39, true)));
+        Ok(())
+    }
+
+    #[test]
+    fn dialing_every_port_stops_on_cancel_and_reports_the_saved_port() -> Result<()> {
+        let (mac, laptop) = (identity(), identity());
+        let saved = (Ipv4Addr::LOCALHOST, port(1)).into();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let started = std::time::Instant::now();
+        let e = quic::dial_tls_any(saved, client(&laptop, &mac.certificate)?, &cancelled)
+            .err()
+            .context("dial succeeded without a host")?;
+        assert!(format!("{e:#}").contains("Cancelled"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let open = Arc::new(AtomicBool::new(false));
+        let e = quic::dial_tls_any(saved, client(&laptop, &mac.certificate)?, &open)
+            .err()
+            .context("dial succeeded without a host")?;
+        assert!(format!("{e:#}").contains("unreachable"), "{e:#}");
         Ok(())
     }
 
@@ -272,6 +300,9 @@ mod tests {
             // A receiver asking for more devices than the host allows.
             (&mac, &laptop, Mode(1), Mode(3)),
             (&mac, &laptop, Mode(1), Mode(2)),
+            // No devices, or bits outside keyboard and mouse.
+            (&mac, &laptop, Mode(3), Mode(0)),
+            (&mac, &laptop, Mode(3), Mode(4)),
         ] {
             let (accepted, sink) = session(host, receiver, &mac, &laptop, host_mode, mode)?;
             assert!(!accepted);

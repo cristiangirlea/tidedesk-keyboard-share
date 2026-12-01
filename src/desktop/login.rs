@@ -18,9 +18,14 @@ fn record() -> Result<PathBuf> {
 }
 impl Grant {
     pub fn save(&self) -> Result<()> {
+        self.save_to(&record()?)
+    }
+    pub fn load() -> Result<Self> {
+        Self::load_from(&record()?)
+    }
+    fn save_to(&self, path: &std::path::Path) -> Result<()> {
         use std::io::Write;
-        let path = record()?;
-        let dir = path.parent().unwrap();
+        let dir = path.parent().context("Invalid record path")?;
         fs::create_dir_all(dir)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         writeln!(tmp, "{} {}", self.addr, self.mode.0)?;
@@ -28,8 +33,8 @@ impl Grant {
         tmp.persist(path)?;
         Ok(())
     }
-    pub fn load() -> Result<Self> {
-        let b = fs::read(record()?)?;
+    fn load_from(path: &std::path::Path) -> Result<Self> {
+        let b = fs::read(path)?;
         let i = b.iter().position(|&c| c == 10).context("Invalid host")?;
         let (addr, mode) = std::str::from_utf8(&b[..i])?
             .split_once(' ')
@@ -61,18 +66,42 @@ impl Grant {
         format!("{} {} {}", self.addr, self.mode.0, cert)
     }
 }
-fn mode_of(line: &str) -> Option<Mode> {
-    Some(Mode(line.split_whitespace().nth(1)?.parse().ok()?))
+/// Address, devices and host fingerprint of an authorization line. The service
+/// stores the certificate; the standalone installer stores its fingerprint.
+fn comparable(line: &str) -> Option<(String, u8, String)> {
+    let fields: Vec<_> = line.split_whitespace().collect();
+    let [addr, mode, host] = fields[..] else {
+        return None;
+    };
+    ensure_hex(host)?;
+    let fingerprint = if host.len() == 64 {
+        host.to_ascii_lowercase()
+    } else {
+        let cert: Vec<u8> = (0..host.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&host[i..i + 2], 16))
+            .collect::<Result<_, _>>()
+            .ok()?;
+        network::login_pair::fingerprint(&cert)
+    };
+    Some((addr.to_owned(), mode.parse().ok()?, fingerprint))
+}
+fn ensure_hex(s: &str) -> Option<()> {
+    (s.len().is_multiple_of(2) && !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .then_some(())
 }
 /// Says so when sign-in still uses an older pairing's devices or host.
 pub(super) fn outdated(app: &App) -> Option<String> {
     let (now, g) = (current()?, app.login_guest.as_ref()?);
-    let wanted = g.authorization();
-    (now != wanted).then(|| match (mode_of(&now), mode_of(&wanted)) {
-        (Some(old), Some(new)) if old != new => format!(
+    stale(&now, &g.authorization())
+}
+fn stale(now: &str, wanted: &str) -> Option<String> {
+    let (now, wanted) = (comparable(now), comparable(wanted)?);
+    (now.as_ref() != Some(&wanted)).then(|| match now {
+        Some((_, old, _)) if old != wanted.1 => format!(
             "Windows sign-in still allows the {}. Choose Apply sign-in setting to allow the {} instead.",
-            old.label(),
-            new.label()
+            Mode(old).label(),
+            Mode(wanted.1).label()
         ),
         _ => "Windows sign-in uses an earlier pairing. Choose Apply sign-in setting to update it."
             .into(),
@@ -248,4 +277,45 @@ pub(super) fn poll(app: &mut App) {
             "Access at Windows sign-in is off."
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn grant(mode: u8) -> Grant {
+        Grant {
+            cert: vec![0x30, 0x82, 0x01, 0x0a],
+            addr: "192.0.2.10:48372".parse().unwrap(),
+            mode: Mode(mode),
+        }
+    }
+    #[test]
+    fn service_and_installer_authorizations_compare_by_fingerprint() {
+        let wanted = grant(3).authorization();
+        assert_eq!(stale(&wanted, &wanted), None);
+        // The standalone installer saves the uppercase fingerprint instead of the certificate.
+        let fp = network::login_pair::fingerprint(&grant(3).cert).to_uppercase();
+        assert_eq!(stale(&format!("192.0.2.10:48372 3 {fp}"), &wanted), None);
+        let fewer = stale(&grant(1).authorization(), &wanted).unwrap();
+        assert!(fewer.contains("allows the keyboard.") && fewer.contains("keyboard and mouse"));
+        let moved = "192.0.2.10:48373 3 3082010a";
+        assert!(stale(moved, &wanted).unwrap().contains("earlier pairing"));
+        assert!(stale("garbage", &wanted).is_some());
+        assert!(comparable("192.0.2.10:48372 3 +f").is_none());
+    }
+    #[test]
+    fn saved_pairing_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sign-in-host");
+        grant(3).save_to(&path).unwrap();
+        let back = Grant::load_from(&path).unwrap();
+        assert_eq!(back.authorization(), grant(3).authorization());
+    }
+    #[test]
+    fn worker_reads_the_authorization_it_is_given() {
+        let line = grant(2).authorization();
+        let fields: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[2], "3082010a");
+    }
 }

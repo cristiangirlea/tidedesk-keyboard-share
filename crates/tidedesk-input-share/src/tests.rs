@@ -370,6 +370,57 @@ fn usbip_reports_and_controller_resets() {
 
 #[cfg(windows)]
 #[test]
+fn usbip_reports_before_configuration_keep_only_the_current_state() {
+    let mut held = login_pair::HeldReports::default();
+    held.hold(&[1, 0, 0, 4, 0, 0, 0, 0, 0]);
+    held.hold(&[2, 1, 5, 0, 7, 0, 1, 0]);
+    held.hold(&[1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    held.hold(&[]);
+    assert_eq!(
+        held.take(),
+        [
+            vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![2, 1, 0, 0, 0, 0, 0, 0]
+        ],
+        "keys released, mouse button kept without movement"
+    );
+    assert!(held.take().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_service_after_worker() {
+    use login_pair::{NextWorker, RESET_INTERVAL, WORKER_UNCONFIGURED, after_worker};
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    assert_eq!(
+        after_worker(Some(WORKER_UNCONFIGURED), s(15), s(0), None),
+        NextWorker {
+            delay: s(2),
+            reset_controller: true
+        }
+    );
+    assert!(!after_worker(Some(WORKER_UNCONFIGURED), s(15), s(2), Some(s(30))).reset_controller);
+    assert!(
+        after_worker(Some(WORKER_UNCONFIGURED), s(15), s(2), Some(RESET_INTERVAL)).reset_controller
+    );
+    assert!(
+        !after_worker(Some(2), s(5), s(2), None).reset_controller,
+        "unreachable host"
+    );
+    assert!(
+        !after_worker(None, s(5), s(2), None).reset_controller,
+        "grant changed"
+    );
+    assert_eq!(
+        after_worker(Some(0), s(120), s(15), None).delay,
+        s(0),
+        "healthy session"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn usbip_worker_retry_backoff() {
     use login_pair::retry_delay;
     use std::time::Duration;

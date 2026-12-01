@@ -120,15 +120,6 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return false;
                 };
                 let down = k.flags & LLKHF_UP == 0;
-                if k.vkCode == VK_F12 as u32 {
-                    if down {
-                        a.local();
-                    }
-                    return true;
-                }
-                if !a.slots[a.selected].as_ref().is_some_and(|d| d.mode.keys()) {
-                    return false;
-                }
                 let bit = match k.vkCode as u16 {
                     VK_LCONTROL => 1,
                     VK_RCONTROL => 2,
@@ -141,7 +132,17 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 } else {
                     h.modifiers &= !bit;
                 }
-                let ctrl_alt = h.modifiers & 3 != 0 && h.modifiers & 12 != 0;
+                let ctrl_alt = settings::ctrl_alt(h.modifiers);
+                // Ctrl+Alt+0 is this PC, beside Ctrl+Alt+1-9 for the guests.
+                if ctrl_alt && k.vkCode == settings::VK_0 {
+                    if down {
+                        a.local();
+                    }
+                    return true;
+                }
+                if !a.slots[a.selected].as_ref().is_some_and(|d| d.mode.keys()) {
+                    return false;
+                }
                 if down
                     && ctrl_alt
                     && (0x31..=0x39).contains(&k.vkCode)

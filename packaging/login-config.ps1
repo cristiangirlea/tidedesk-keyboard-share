@@ -38,7 +38,9 @@ if ($Operation -in 'disable','uninstall') {
     }
     exit 0
 }
-if ((Test-Path -LiteralPath $state) -or $PeerHex -notmatch '\A(?:[0-9a-fA-F]{2}){1,4096}\z') { throw 'Invalid or existing host authorization' }
+if ($PeerHex -notmatch '\A(?:[0-9a-fA-F]{2}){1,4096}\z') { throw 'Invalid host authorization' }
+# A newer pairing replaces the saved authorization.
+if (Test-Path -LiteralPath $state) { Stop-Receiver }
 $bytes = [byte[]]::new($PeerHex.Length/2)
 for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i]=[Convert]::ToByte($PeerHex.Substring(2*$i,2),16) }
 $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)

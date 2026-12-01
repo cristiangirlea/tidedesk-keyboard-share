@@ -12,7 +12,15 @@ pub(super) const SAVE: i32 = 122;
 pub(super) const FORGET: i32 = 123;
 // Hotkey id beside the Ctrl+Alt+1..9 ids.
 pub(super) const TOGGLE_MOUSE: i32 = 21;
+pub(super) const HOME: i32 = 22;
 pub(super) const VK_M: u32 = 0x4D;
+pub(super) const VK_0: u32 = 0x30;
+/// Held modifiers as bits: left Ctrl 1, right Ctrl 2, left Alt 4, right Alt 8.
+/// AltGr arrives as right Alt with left Ctrl and types characters on many
+/// layouts, so a shortcut needs left Alt or right Ctrl.
+pub(super) fn ctrl_alt(modifiers: u8) -> bool {
+    modifiers & 3 != 0 && modifiers & 12 != 0 && modifiers & 6 != 0
+}
 /// The keyboard always follows the active guest; only the mouse is chosen per guest.
 pub(super) fn with_keyboard(mode: Mode, approved: Mode) -> Mode {
     Mode((mode.0 | 1) & approved.0)
@@ -107,14 +115,22 @@ fn save_mode(number: usize, name: &str, digit: usize, mode: Mode) -> Result<()> 
 impl App {
     /// Ctrl+Alt+M while input is on this PC; the keyboard hook takes it while the keyboard
     /// is on a guest. If another app holds the shortcut, the tray menu still has it.
-    pub(super) fn register_toggles(&self) {
+    /// Holds the shortcuts only while a guest is connected, so other apps keep them.
+    pub(super) fn sync_toggles(&mut self) {
+        let wanted = self.slots.iter().any(Option::is_some);
+        if wanted == self.toggles {
+            return;
+        }
+        self.toggles = wanted;
         unsafe {
-            RegisterHotKey(
-                self.hwnd,
-                TOGGLE_MOUSE,
-                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                VK_M,
-            );
+            // Ctrl+Alt+0 also returns a mouse shared without its keyboard.
+            for (id, vk) in [(TOGGLE_MOUSE, VK_M), (HOME, VK_0)] {
+                if wanted {
+                    RegisterHotKey(self.hwnd, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk);
+                } else {
+                    UnregisterHotKey(self.hwnd, id);
+                }
+            }
         }
     }
     /// The devices the tray menu shows: the guest being controlled, or the last one chosen.
@@ -243,9 +259,7 @@ impl App {
                 }
             }
         }
-        if let Some((name, _)) = &self.enrolled_peer {
-            names.push(name.clone());
-        }
+        names.extend(self.listeners.iter().map(|l| l.saved.name.clone()));
         names.sort();
         names.dedup();
         unsafe {
@@ -283,13 +297,10 @@ impl App {
         self.enabled(SAVE, name.is_some());
         self.enabled(
             FORGET,
-            saved.is_some()
-                || self
-                    .enrolled_peer
-                    .as_ref()
-                    .is_some_and(|(peer, _)| Some(peer) == name),
+            saved.is_some() || self.listeners.iter().any(|l| Some(&l.saved.name) == name),
         );
-        let mode = Mode(mode.0 | 1);
+        let approved = live.map_or(Mode(3), |d| d.approved);
+        let mode = with_keyboard(mode, approved);
         for (id, flag) in [(KEYS, 1), (POINTER, 2)] {
             self.enabled(
                 id,
@@ -311,7 +322,7 @@ impl App {
         if let Some(note) = login::outdated(self) {
             self.text(STATUS, &note);
         } else {
-            self.text(STATUS,if name.is_none(){"Pair a computer to configure its shortcut and input devices."}else{"The shortcut moves the keyboard, and the mouse if checked, to this computer. Ctrl+Alt+M turns the mouse on or off for the computer you are on. F12 returns control here."});
+            self.text(STATUS,if name.is_none(){"Pair a computer to configure its shortcut and input devices."}else{"The shortcut moves the keyboard, and the mouse if checked, to this computer. Ctrl+Alt+M turns the mouse on or off for the computer you are on. Ctrl+Alt+0 returns control here."});
         }
     }
     pub(super) fn change_profile(&mut self, id: i32) -> Result<()> {
@@ -334,23 +345,9 @@ impl App {
             .or_else(|| profiles.find(0, &name).map(|p| p.number))
             .unwrap_or(0);
         if id == FORGET {
-            if let Some((peer_name, dir)) = &self.enrolled_peer
-                && *peer_name == name
-            {
-                network::enrollment::forget(dir)?;
-                Self::forget_enrolled();
-                self.enrolled_listener = None;
-                self.enrolled_peer = None;
-                if self.joining.is_some() && self.remote == name {
-                    self.cancel.store(true, Ordering::Release);
-                }
-                if let Some(i) = slot {
-                    self.slots[i]
-                        .as_ref()
-                        .unwrap()
-                        .cancel
-                        .store(true, Ordering::Release);
-                }
+            self.forget_listener(&name)?;
+            if self.joining.is_some() && self.remote == name {
+                self.cancel.store(true, Ordering::Release);
             }
             profiles.remove(number, &name);
             profiles.save()?;
@@ -375,7 +372,8 @@ impl App {
         ensure!((1..=10).contains(&digit), "Select a shortcut");
         let digit = if digit == 10 { 0 } else { digit };
         let checked = |id| unsafe { SendDlgItemMessageW(self.hwnd, id, BM_GETCHECK, 0, 0) == 1 };
-        let mode = Mode(1 + 2 * checked(POINTER) as u8);
+        let approved = slot.map_or(Mode(3), |i| self.slots[i].as_ref().unwrap().approved);
+        let mode = with_keyboard(Mode(2 * checked(POINTER) as u8), approved);
         if let Some(i) = slot {
             ensure!(
                 mode.0 & !self.slots[i].as_ref().unwrap().approved.0 == 0,
@@ -417,6 +415,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcuts_need_ctrl_and_alt_but_not_altgr() {
+        assert!(ctrl_alt(1 | 4), "left Ctrl + left Alt");
+        assert!(ctrl_alt(2 | 8), "right Ctrl + right Alt");
+        assert!(ctrl_alt(2 | 4));
+        assert!(!ctrl_alt(1 | 8), "AltGr");
+        assert!(!ctrl_alt(1) && !ctrl_alt(4) && !ctrl_alt(0));
+    }
     #[test]
     fn keyboard_always_follows_the_guest_within_its_approval() {
         assert_eq!(with_keyboard(Mode(0), Mode(3)), Mode(1));

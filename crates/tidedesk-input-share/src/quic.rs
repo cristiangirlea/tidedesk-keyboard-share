@@ -216,16 +216,20 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
     }
     dial_tls(p.addr, tls, cancel)
 }
+#[cfg(not(test))]
+pub(super) const HOST_PORTS: std::ops::RangeInclusive<u16> = 48372..=48375;
+// Tests use their own range, so a running app's listener never meets them.
+#[cfg(test)]
+pub(super) const HOST_PORTS: std::ops::RangeInclusive<u16> = 48472..=48475;
 /// Dials every host port at once. A port busy at pairing time moves the host's
 /// listener, and only the pinned peer can complete the TLS handshake on any of them.
 pub(super) fn dial_tls_any(addr: SocketAddr, tls: ClientConfig, cancel: &Cancel) -> Result<Wire> {
-    const PORTS: std::ops::RangeInclusive<u16> = 48372..=48375;
-    if !PORTS.contains(&addr.port()) {
+    if !HOST_PORTS.contains(&addr.port()) {
         return dial_tls(addr, tls, cancel);
     }
     let (tx, rx) = mpsc::channel();
     let mut attempts = Vec::new();
-    for port in std::iter::once(addr.port()).chain(PORTS.filter(|&p| p != addr.port())) {
+    for port in std::iter::once(addr.port()).chain(HOST_PORTS.filter(|&p| p != addr.port())) {
         let stop: Cancel = Arc::new(AtomicBool::new(false));
         let (tx, tls, attempt) = (tx.clone(), tls.clone(), stop.clone());
         thread::spawn(move || {

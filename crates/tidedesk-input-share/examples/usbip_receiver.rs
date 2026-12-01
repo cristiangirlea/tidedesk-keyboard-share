@@ -28,11 +28,7 @@ fn main() -> anyhow::Result<()> {
         env,
         path::Path,
         process::Command,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        },
+        sync::{Arc, atomic::AtomicBool, mpsc},
         thread,
     };
     use tidedesk_input_share::{
@@ -210,8 +206,11 @@ fn main() -> anyhow::Result<()> {
             .parse::<u16>()?;
         Ok(Attached(cli, slot))
     }
-    let ready = Arc::new(AtomicBool::new(false));
-    let configured_flag = ready.clone();
+    // Held reports until Windows configures the device; None once it has.
+    let held = Arc::new(std::sync::Mutex::new(Some(
+        login_pair::HeldReports::default(),
+    )));
+    let (configured_held, configured_reports) = (held.clone(), reports.clone());
     let (tx, notices) = mpsc::channel();
     // Attach once the host accepts the session, so a refused or unreachable host
     // never adds and removes a USB device on every retry.
@@ -239,15 +238,24 @@ fn main() -> anyhow::Result<()> {
             "USB/IP device configured in {} ms",
             attached_at.elapsed().as_millis()
         );
-        configured_flag.store(true, Ordering::SeqCst);
+        // The current state, not a backlog, reaches the newly configured device.
+        let mut held = configured_held.lock().unwrap_or_else(|e| e.into_inner());
+        for report in held.take().map(|mut h| h.take()).unwrap_or_default() {
+            let _ = configured_reports.try_send(report);
+        }
+        drop(held);
         // Keep the attach until the session ends and the sender is dropped.
         for _ in notices {}
     });
     let hid = HidOutput::new(mode, move |bytes| {
-        login_pair::queue_report(
-            reports.try_send(bytes.to_vec()),
-            ready.load(Ordering::SeqCst),
-        )
+        let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+        match held.as_mut() {
+            Some(h) => {
+                h.hold(bytes);
+                Ok(())
+            }
+            None => login_pair::queue_report(reports.try_send(bytes.to_vec()), true),
+        }
     });
     struct Route<L> {
         output: SessionOutput<L, desktop::Desktop>,

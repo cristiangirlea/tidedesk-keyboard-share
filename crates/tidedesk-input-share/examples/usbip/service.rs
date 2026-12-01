@@ -37,7 +37,9 @@ pub fn private_dir() -> Result<PathBuf> {
 
 pub fn decode_pin(hex: &str) -> Result<CertificateDer<'static>> {
     ensure!(
-        (2..=8192).contains(&hex.len()) && hex.len() % 2 == 0 && hex.is_ascii(),
+        (2..=8192).contains(&hex.len())
+            && hex.len().is_multiple_of(2)
+            && hex.bytes().all(|c| c.is_ascii_hexdigit()),
         "Invalid host certificate"
     );
     let bytes: Vec<u8> = (0..hex.len())
@@ -274,20 +276,34 @@ fn supervise(stop: mpsc::Receiver<()>) -> Result<()> {
     let (mut delay, mut next) = (Duration::ZERO, std::time::Instant::now());
     // Each worker and its USBip children die with the service or grant.
     let mut active: Option<(String, Child, win32job::Job, std::time::Instant)> = None;
+    // Errors inside the loop are logged and retried: a stopped service would leave
+    // the sign-in screen without input until the next restart.
     loop {
         let grant = key.get_value::<String, _>("AllowedHost").ok();
         if let Some((prior, child, _, _)) = active.as_mut() {
-            let exited = child.try_wait()?;
-            if grant.as_ref() != Some(prior) || exited.is_some() {
+            // Some(code) once the worker ended; a worker whose state cannot be read
+            // is treated as ended.
+            let ended = match child.try_wait() {
+                Ok(status) => status.map(|s| s.code()),
+                Err(e) => {
+                    log(&dir, &format!("Worker state unavailable: {e}"));
+                    Some(None)
+                }
+            };
+            if grant.as_ref() != Some(prior) || ended.is_some() {
                 let (_, mut child, job, started) = active.take().unwrap();
                 drop(job);
-                child.wait()?;
-                // An unreachable or busy host ends workers at once; retry more slowly.
-                delay = login_pair::retry_delay(delay, started.elapsed());
+                let _ = child.kill();
+                let _ = child.wait();
+                let next_step = login_pair::after_worker(
+                    ended.flatten(),
+                    started.elapsed(),
+                    delay,
+                    last_reset.map(|t| t.elapsed()),
+                );
+                delay = next_step.delay;
                 next = std::time::Instant::now() + delay;
-                if exited.and_then(|s| s.code()) == Some(login_pair::WORKER_UNCONFIGURED)
-                    && login_pair::reset_due(last_reset.map(|t| t.elapsed()))
-                {
+                if next_step.reset_controller {
                     last_reset = Some(std::time::Instant::now());
                     log(&dir, "Restarting the USB/IP controller");
                     if let Err(e) = login_pair::reset_usbip_controller() {
@@ -301,23 +317,14 @@ fn supervise(stop: mpsc::Receiver<()>) -> Result<()> {
             && let Some(grant) = grant
             && login_pair::driver_ready()
         {
-            let mut limits = win32job::ExtendedLimitInfo::new();
-            let job = win32job::Job::create_with_limit_info(limits.limit_kill_on_job_close())?;
-            // Wait for a byte from this supervisor before accessing the grant.
-            // A supervisor crash before job assignment closes stdin instead.
-            let mut child = Command::new(std::env::current_exe()?)
-                .arg("service-worker")
-                .stdin(std::process::Stdio::piped())
-                .stderr(worker_log(&dir))
-                .spawn()?;
-            job.assign_process(child.as_raw_handle() as isize)?;
-            use std::io::Write;
-            child
-                .stdin
-                .take()
-                .context("worker pipe unavailable")?
-                .write_all(&[1])?;
-            active = Some((grant, child, job, std::time::Instant::now()));
+            match start_worker(&dir) {
+                Ok((child, job)) => active = Some((grant, child, job, std::time::Instant::now())),
+                Err(e) => {
+                    log(&dir, &format!("Worker did not start: {e:#}"));
+                    delay = login_pair::retry_delay(delay, Duration::ZERO);
+                    next = std::time::Instant::now() + delay;
+                }
+            }
         }
         if !matches!(
             stop.recv_timeout(Duration::from_millis(500)),
@@ -328,4 +335,32 @@ fn supervise(stop: mpsc::Receiver<()>) -> Result<()> {
     }
     drop(active);
     Ok(())
+}
+
+fn start_worker(dir: &std::path::Path) -> Result<(Child, win32job::Job)> {
+    let mut limits = win32job::ExtendedLimitInfo::new();
+    let job = win32job::Job::create_with_limit_info(limits.limit_kill_on_job_close())?;
+    // Wait for a byte from this supervisor before accessing the grant.
+    // A supervisor crash before job assignment closes stdin instead.
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("service-worker")
+        .stdin(std::process::Stdio::piped())
+        .stderr(worker_log(dir))
+        .spawn()?;
+    let ready = (|| -> Result<()> {
+        job.assign_process(child.as_raw_handle() as isize)?;
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .context("worker pipe unavailable")?
+            .write_all(&[1])?;
+        Ok(())
+    })();
+    if let Err(e) = ready {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    Ok((child, job))
 }
