@@ -756,6 +756,14 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
             };
             let s = app.as_mut()?;
             match msg {
+                capture::SHORTCUT => {
+                    if p == settings::VK_M as usize {
+                        s.toggle_mouse();
+                    } else {
+                        s.local();
+                    }
+                    Some(0)
+                }
                 REPAINT => {
                     RedrawWindow(
                         w,

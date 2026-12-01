@@ -39,19 +39,44 @@ pub(super) fn released() -> bool {
 /// Ctrl+Alt+M and Ctrl+Alt+0 while a guest is connected and the routing hook has
 /// not taken the key. Unlike a registered hotkey, a hook tells AltGr apart, so
 /// characters such as µ and } still type on the host.
-pub(super) struct Shortcuts(HHOOK);
+/// The hook runs on its own thread, so host typing never waits on the window, and
+/// posts the shortcut to the window as SHORTCUT with the key in wParam.
+pub(super) struct Shortcuts {
+    thread: u32,
+    worker: Option<thread::JoinHandle<()>>,
+}
+pub(super) const SHORTCUT: u32 = WM_APP + 44;
+static TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 impl Shortcuts {
-    pub(super) fn install() -> Option<Self> {
-        let hook = unsafe {
-            SetWindowsHookExW(WH_KEYBOARD_LL, Some(shortcut), GetModuleHandleW(null()), 0)
-        };
-        (!hook.is_null()).then_some(Self(hook))
+    pub(super) fn install(window: HWND) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        TARGET.store(window as isize, Ordering::Release);
+        let (ready, started) = mpsc::channel();
+        let worker = thread::spawn(move || unsafe {
+            let hook =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(shortcut), GetModuleHandleW(null()), 0);
+            let _ = ready.send((!hook.is_null()).then(|| GetCurrentThreadId()));
+            if hook.is_null() {
+                return;
+            }
+            let mut m: MSG = zeroed();
+            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {}
+            UnhookWindowsHookEx(hook);
+        });
+        let thread = started.recv().ok().flatten()?;
+        Some(Self {
+            thread,
+            worker: Some(worker),
+        })
     }
 }
 impl Drop for Shortcuts {
     fn drop(&mut self) {
         unsafe {
-            UnhookWindowsHookEx(self.0);
+            PostThreadMessageW(self.thread, WM_QUIT, 0, 0);
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
         }
     }
 }
@@ -67,26 +92,11 @@ unsafe extern "system" fn shortcut(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     | (held(VK_LMENU) as u8) << 2
                     | (held(VK_RMENU) as u8) << 3;
                 if settings::ctrl_alt(modifiers) {
-                    let down = k.flags & LLKHF_UP == 0;
-                    let handled = APP.with(|cell| {
-                        let Ok(mut app) = cell.try_borrow_mut() else {
-                            return false;
-                        };
-                        let Some(a) = app.as_mut() else {
-                            return false;
-                        };
-                        if down {
-                            if k.vkCode == settings::VK_M {
-                                a.toggle_mouse();
-                            } else {
-                                a.local();
-                            }
-                        }
-                        true
-                    });
-                    if handled {
-                        return 1;
+                    if k.flags & LLKHF_UP == 0 {
+                        let window = TARGET.load(Ordering::Acquire) as HWND;
+                        PostMessageW(window, SHORTCUT, k.vkCode as usize, 0);
                     }
+                    return 1;
                 }
             }
         }

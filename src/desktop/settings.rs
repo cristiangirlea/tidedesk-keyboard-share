@@ -117,7 +117,10 @@ impl App {
     pub(super) fn sync_toggles(&mut self) {
         let wanted = self.slots.iter().any(Option::is_some);
         if wanted != self.toggles.is_some() {
-            self.toggles = wanted.then(capture::Shortcuts::install).flatten();
+            self.toggles = None;
+            self.toggles = wanted
+                .then(|| capture::Shortcuts::install(self.hwnd))
+                .flatten();
         }
     }
     /// The devices the tray menu shows: the guest being controlled, or the last one chosen.
