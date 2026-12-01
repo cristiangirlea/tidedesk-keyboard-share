@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 
 mod capture;
 mod layout;
+mod login;
 mod profiles;
 mod settings;
 mod theme;
@@ -51,6 +52,10 @@ struct App {
     live: bool,
     active: bool,
     closing: bool,
+    enrolled_listener: Option<(Vec<String>, std::time::Instant)>,
+    enrolled_peer: Option<(String, std::path::PathBuf)>,
+    login_guest: Option<login::Grant>,
+    login_change: Option<(std::os::windows::io::OwnedHandle, bool)>,
     slots: Vec<Option<Device>>,
     joining_number: Option<usize>,
     joining: Option<usize>,
@@ -88,6 +93,7 @@ const LAN: i32 = 113;
 const SECTION: i32 = 114;
 const NAV_HOST: i32 = 115;
 const NAV_CONNECT: i32 = 116;
+const REPAINT: u32 = WM_APP + 43;
 use theme::{BACKGROUND, MUTED, PANEL, SIDEBAR, TEXT};
 #[allow(clippy::too_many_arguments)] // Mirrors the Win32 control placement and styles.
 unsafe fn control(
@@ -171,7 +177,7 @@ impl App {
                 0,
                 font,
             );
-            control(hwnd, 4, "STATIC", "Free preview", 24, 440, 140, 23, 0, font);
+            control(hwnd, 4, "STATIC", &version(), 24, 440, 150, 23, 0, font);
             // Create controls in their keyboard-navigation order. Layout positions
             // only the controls needed for the current stage of pairing.
             let button = |id, title: &str, style| {
@@ -212,16 +218,15 @@ impl App {
                 WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY as u32,
                 font,
             );
+            // Themed checkboxes send NM_CUSTOMDRAW, which theme::checkbox answers.
             for (id, title) in [(KEY, "Keyboard"), (MOUSE, "Mouse")] {
-                let checkbox = button(id, title, BS_AUTOCHECKBOX as u32);
-                // Classic checkboxes honor WM_CTLCOLORSTATIC for dark-panel text.
-                windows_sys::Win32::UI::Controls::SetWindowTheme(
-                    checkbox,
-                    wide("").as_ptr(),
-                    wide("").as_ptr(),
-                );
+                button(id, title, BS_AUTOCHECKBOX as u32);
             }
+            // Every connection shares both; the keyboard always follows the active guest
+            // and the host can turn the mouse off for one guest later.
             SendMessageW(GetDlgItem(hwnd, KEY), BM_SETCHECK, 1, 0);
+            SendMessageW(GetDlgItem(hwnd, MOUSE), BM_SETCHECK, 1, 0);
+            EnableWindow(GetDlgItem(hwnd, KEY), 0);
             button(PAIR, "Pair selected PC", 0);
             control(hwnd, CODE, "STATIC", "", 0, 0, 1, 1, 0, heading);
             button(CONFIRM, "Codes match", 0);
@@ -242,6 +247,10 @@ impl App {
                 live: false,
                 active: false,
                 closing: false,
+                enrolled_listener: None,
+                enrolled_peer: None,
+                login_guest: login::Grant::load().ok(),
+                login_change: None,
                 slots: vec![None],
                 joining_number: None,
                 joining: None,
@@ -260,6 +269,7 @@ impl App {
                 stage: None,
             };
             s.refresh();
+            s.register_toggles();
             s
         }
     }
@@ -273,15 +283,21 @@ impl App {
             EnableWindow(GetDlgItem(self.hwnd, id), b as i32);
         }
     }
+    fn navigation_allowed(&self, id: i32) -> bool {
+        let idle = self.updates.is_none() && self.slots.iter().all(Option::is_none);
+        let hosting =
+            self.joining.is_some() || self.slots.iter().any(Option::is_some) || self.host_page;
+        idle || (self.settings_page && (id == NAV_HOST) == hosting)
+    }
     fn refresh(&mut self) {
         self.update_tray();
         layout::update(self);
         let busy = self.updates.is_some();
-        for id in [FIND, VISIBLE, KEY, MOUSE] {
+        for id in [FIND, VISIBLE, MOUSE] {
             self.enabled(id, !busy);
         }
         for id in [NAV_HOST, NAV_CONNECT] {
-            self.enabled(id, !busy && self.slots.iter().all(Option::is_none));
+            self.enabled(id, self.navigation_allowed(id));
         }
         self.enabled(PAIR, !busy && !self.peers.is_empty());
         self.enabled(CONFIRM, self.choice.is_some());
@@ -461,9 +477,42 @@ impl App {
         self.refresh();
     }
     fn poll(&mut self) {
+        login::poll(self);
         self.poll_devices();
+        if self.updates.is_none()
+            && self.slots.iter().all(Option::is_none)
+            && let Some((args, retry_at)) = &mut self.enrolled_listener
+            && std::time::Instant::now() >= *retry_at
+        {
+            // The ended session may hold the port for a moment; retry soon.
+            *retry_at = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            let args = args.clone();
+            if let Err(error) = self.start_enrolled(&args) {
+                self.enrolled_listener = None;
+                self.text(STATUS, &format!("{error:#}"));
+            }
+        }
         while let Some(msg) = self.updates.as_ref().and_then(|r| r.try_recv().ok()) {
             match msg {
+                Notice::LoginGuest(cert, addr, mode) => {
+                    let grant = login::Grant { cert, addr, mode };
+                    if let Err(err) = grant.save() {
+                        self.text(STATUS, &err.to_string());
+                    }
+                    self.login_guest = Some(grant);
+                }
+                Notice::LoginHost(dir, addr, mode) => {
+                    let args = vec![
+                        "--enrolled-host".into(),
+                        dir.to_string_lossy().into_owned(),
+                        addr.to_string(),
+                        self.remote.clone(),
+                        mode.0.to_string(),
+                    ];
+                    self.enrolled_peer = Some((self.remote.clone(), dir));
+                    Self::save_enrolled(&args);
+                    self.enrolled_listener = Some((args, std::time::Instant::now()));
+                }
                 Notice::Found(p) => {
                     let name = format!("{}   ({})", p.name, p.addr.ip());
                     unsafe {
@@ -581,16 +630,43 @@ impl App {
             self.refresh();
         }
     }
+    // The sign-in listener is saved so it starts again with the app, for a
+    // receiver that dials this host before anyone can sign in on it.
+    fn enrolled_record() -> Option<std::path::PathBuf> {
+        Some(
+            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+                .join("TideDesk Keyboard Share")
+                .join("enrolled-host"),
+        )
+    }
+    fn save_enrolled(args: &[String]) {
+        if let Some(path) = Self::enrolled_record() {
+            let _ = std::fs::create_dir_all(path.parent().unwrap());
+            let _ = std::fs::write(path, args.join("\n"));
+        }
+    }
+    fn load_enrolled() -> Option<Vec<String>> {
+        let text = std::fs::read_to_string(Self::enrolled_record()?).ok()?;
+        let args: Vec<String> = text.lines().map(str::to_owned).collect();
+        (args.first().map(String::as_str) == Some("--enrolled-host")).then_some(args)
+    }
+    pub(super) fn forget_enrolled() {
+        if let Some(path) = Self::enrolled_record() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
     // Explicit host mode for a receiver enrolled over an authenticated channel.
     fn start_enrolled(&mut self, args: &[String]) -> Result<()> {
         use anyhow::ensure;
         use std::{net::SocketAddrV4, path::Path};
 
         ensure!(
-            args.len() == 4,
+            matches!(args.len(), 4 | 5),
             "Expected enrollment directory, local endpoint and device name"
         );
         let dir = Path::new(&args[1]);
+        let mode = Mode(args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(3));
+        ensure!((1..=3).contains(&mode.0), "Invalid peripheral selection");
         let endpoint: SocketAddrV4 = args[2].parse()?;
         ensure!(endpoint.ip().is_private(), "Choose a local network address");
         ensure!(
@@ -614,7 +690,7 @@ impl App {
                 endpoint.into(),
                 &identity,
                 &peer,
-                Mode(3),
+                mode,
                 notice,
                 cancel,
                 events,
@@ -625,13 +701,16 @@ impl App {
     fn action(&mut self, id: i32) {
         unsafe {
             match id {
-                settings::NAV => {
+                login::APPLY => {
+                    if let Err(err) = login::apply(self) {
+                        self.text(STATUS, &format!("{err:#}"));
+                    }
+                }
+                settings::NAV if !self.settings_page && self.choice.is_none() => {
                     self.local();
                     self.pending = None;
-                    self.settings_page = !self.settings_page;
-                    if self.settings_page {
-                        self.load_settings();
-                    }
+                    self.settings_page = true;
+                    self.load_settings();
                 }
                 settings::SAVE | settings::FORGET => {
                     if let Err(e) = self.change_profile(id) {
@@ -639,16 +718,24 @@ impl App {
                     }
                 }
                 LAN => {
-                    if let Err(e) = crate::lan_permission::request(self.hwnd) {
-                        self.text(STATUS, &e.to_string())
+                    use crate::lan_permission::Outcome;
+                    match crate::lan_permission::request(self.hwnd) {
+                        Ok(Outcome::AlreadyAllowed) => self.text(
+                            STATUS,
+                            "This network already allows Keyboard Share. Nothing to change.",
+                        ),
+                        Ok(_) => {}
+                        Err(e) => self.text(STATUS, &e.to_string()),
                     }
                 }
-                NAV_CONNECT | NAV_HOST
-                    if self.updates.is_none() && self.slots.iter().all(Option::is_none) =>
-                {
+                NAV_CONNECT | NAV_HOST if self.navigation_allowed(id) => {
                     self.settings_page = false;
                     self.host_page = id == NAV_HOST;
                     self.stage = None;
+                    if self.updates.is_some() || self.slots.iter().any(Option::is_some) {
+                        self.refresh();
+                        return;
+                    }
                     self.text(STATUS, if self.host_page {
                         "Choose Host a device, then search for this PC from the computer you want to control."
                     } else {
@@ -698,6 +785,7 @@ impl App {
                     });
                 }
                 STOP => {
+                    self.enrolled_listener = None;
                     self.pending = None;
                     for d in self.slots.iter().flatten() {
                         d.cancel.store(true, Ordering::Release);
@@ -735,10 +823,20 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
         }
         let handled = APP.with(|cell| {
             let Ok(mut app) = cell.try_borrow_mut() else {
-                return None;
+                // A handler is showing the window; paint the background once it returns.
+                return (msg == WM_ERASEBKGND && PostMessageW(w, REPAINT, 0, 0) != 0).then_some(1);
             };
             let s = app.as_mut()?;
             match msg {
+                REPAINT => {
+                    RedrawWindow(
+                        w,
+                        null(),
+                        null_mut(),
+                        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+                    );
+                    Some(0)
+                }
                 m if m != 0 && m == s.tray.recreated => {
                     s.tray.present = false;
                     s.update_tray();
@@ -751,12 +849,13 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                 tray::CALLBACK => {
                     match l as u32 {
                         WM_LBUTTONUP => s.tray.open(),
-                        WM_RBUTTONUP => {
-                            s.tray.menu(s.slots.iter().enumerate().filter_map(|(i, d)| {
+                        WM_RBUTTONUP => s.tray.menu(
+                            s.slots.iter().enumerate().filter_map(|(i, d)| {
                                 d.as_ref()
                                     .map(|d| (i, format!("Guest {} · {}", d.number, d.name)))
-                            }))
-                        }
+                            }),
+                            s.toggle_state(),
+                        ),
                         _ => {}
                     }
                     Some(0)
@@ -770,6 +869,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     PostMessageW(w, WM_CLOSE, 0, 0);
                     Some(0)
                 }
+                // Updates and sign-out end the session; Windows waits on a tray app that stays.
+                WM_ENDSESSION if p != 0 => std::process::exit(0),
                 WM_CLOSE if s.tray.present && !s.closing => {
                     ShowWindow(w, SW_HIDE);
                     Some(0)
@@ -779,11 +880,19 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     Some(1)
                 }
                 WM_DRAWITEM => {
-                    theme::button(
-                        s,
-                        &*(l as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT),
-                    );
+                    let item = &*(l as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT);
+                    if item.CtlType == windows_sys::Win32::UI::Controls::ODT_COMBOBOX {
+                        theme::combo_item(item, s.font);
+                    } else {
+                        theme::button(s, item);
+                    }
                     Some(1)
+                }
+                WM_NOTIFY => {
+                    use windows_sys::Win32::UI::Controls::{NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR};
+                    let hdr = &*(l as *const NMHDR);
+                    (hdr.code == NM_CUSTOMDRAW && theme::is_checkbox(hdr.idFrom as i32))
+                        .then(|| theme::checkbox(s, &*(l as *const NMCUSTOMDRAW)))
                 }
                 WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => {
                     let id = GetDlgCtrlID(l as HWND);
@@ -830,16 +939,53 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     s.switch_digit(p);
                     Some(0)
                 }
+                WM_HOTKEY if p == settings::TOGGLE_MOUSE as usize => {
+                    s.toggle_mouse();
+                    Some(0)
+                }
+                WM_COMMAND if p == tray::MOUSE => {
+                    s.toggle_mouse();
+                    Some(0)
+                }
                 _ => None,
             }
         });
         handled.unwrap_or_else(|| DefWindowProcW(w, msg, p, l))
     }
 }
+// The installed package's version, as Windows Settings shows it; the crate version unpackaged.
+fn version() -> String {
+    use windows_sys::Win32::Storage::Packaging::Appx::{GetCurrentPackageId, PACKAGE_ID};
+    let mut len = 0u32;
+    unsafe { GetCurrentPackageId(&mut len, null_mut()) };
+    if len as usize >= size_of::<PACKAGE_ID>() {
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        if unsafe { GetCurrentPackageId(&mut len, buf.as_mut_ptr().cast()) } == 0 {
+            let id = unsafe { std::ptr::read_unaligned(buf.as_ptr().cast::<PACKAGE_ID>()) };
+            let v = unsafe { id.version.Anonymous.Anonymous };
+            return format!("Version {}.{}.{}.{}", v.Major, v.Minor, v.Build, v.Revision);
+        }
+    }
+    format!("Version {}", env!("CARGO_PKG_VERSION"))
+}
 pub fn run() {
     unsafe {
         let instance = GetModuleHandleW(null());
         let cls = wide("TideDeskInputShareRust");
+        let mut args: Vec<_> = std::env::args().skip(1).collect();
+        // The sign-in startup task starts a host in the tray; a second start shows the first.
+        let tray_only = args.first().map(String::as_str) == Some("--tray");
+        if tray_only {
+            args.remove(0);
+        }
+        let running = FindWindowW(cls.as_ptr(), null());
+        if !running.is_null() {
+            if !tray_only {
+                ShowWindow(running, SW_RESTORE);
+                SetForegroundWindow(running);
+            }
+            return;
+        }
         let mut wc: WNDCLASSW = zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(proc);
@@ -866,18 +1012,29 @@ pub fn run() {
             return;
         }
         APP.with(|c| *c.borrow_mut() = Some(App::new(w)));
-        let args: Vec<_> = std::env::args().skip(1).collect();
+        if args.is_empty()
+            && let Some(saved) = App::load_enrolled()
+        {
+            args = saved;
+        }
         if args.first().map(String::as_str) == Some("--enrolled-host") {
             APP.with(|cell| {
                 let mut state = cell.borrow_mut();
                 let app = state.as_mut().unwrap();
                 if let Err(error) = app.start_enrolled(&args) {
                     app.text(STATUS, &format!("{error:#}"));
+                } else {
+                    app.enrolled_peer = Some((args[3].clone(), (&args[1]).into()));
+                    app.enrolled_listener = Some((args, std::time::Instant::now()));
                 }
             });
         }
         SetTimer(w, 1, 70, None);
-        ShowWindow(w, SW_SHOW);
+        let in_tray = APP.with(|c| c.borrow().as_ref().is_some_and(|a| a.tray.present));
+        // Without a tray icon there would be no way back to a hidden window.
+        if !(tray_only && in_tray) {
+            ShowWindow(w, SW_SHOW);
+        }
         SetFocus(GetDlgItem(w, FIND));
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {

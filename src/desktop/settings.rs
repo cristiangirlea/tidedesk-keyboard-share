@@ -10,6 +10,13 @@ pub(super) const KEYS: i32 = 120;
 pub(super) const POINTER: i32 = 121;
 pub(super) const SAVE: i32 = 122;
 pub(super) const FORGET: i32 = 123;
+// Hotkey id beside the Ctrl+Alt+1..9 ids.
+pub(super) const TOGGLE_MOUSE: i32 = 21;
+pub(super) const VK_M: u32 = 0x4D;
+/// The keyboard always follows the active guest; only the mouse is chosen per guest.
+pub(super) fn with_keyboard(mode: Mode, approved: Mode) -> Mode {
+    Mode((mode.0 | 1) & approved.0)
+}
 pub(super) const LAYOUT: &[(i32, i32, i32, i32, i32)] = &[
     (COMPUTER, 248, 206, 285, 180),
     (SHORTCUT, 545, 206, 152, 220),
@@ -17,13 +24,15 @@ pub(super) const LAYOUT: &[(i32, i32, i32, i32, i32)] = &[
     (POINTER, 420, 261, 145, 32),
     (SAVE, 248, 326, 136, 36),
     (FORGET, 398, 326, 145, 36),
+    (login::ALLOW, 248, 373, 457, 30),
+    (login::APPLY, 248, 408, 185, 34),
 ];
 
 pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, u32) -> HWND) {
     unsafe {
         MoveWindow(button(NAV, "Settings", 0), 12, 166, 171, 39, 0);
         for id in [COMPUTER, SHORTCUT] {
-            control(
+            let combo = control(
                 w,
                 id,
                 "COMBOBOX",
@@ -32,9 +41,20 @@ pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, 
                 0,
                 1,
                 1,
-                WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+                WS_TABSTOP
+                    | WS_VSCROLL
+                    | (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32,
                 font,
             );
+            // The dark theme gives the open list dark scrollbars; the closed field is ours.
+            windows_sys::Win32::UI::Controls::SetWindowTheme(
+                combo,
+                wide("DarkMode_CFD").as_ptr(),
+                null(),
+            );
+            windows_sys::Win32::UI::Shell::SetWindowSubclass(combo, Some(theme::combo_paint), 1, 0);
+            SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, 24);
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, 26);
         }
         for digit in 1..=9 {
             SendDlgItemMessageW(
@@ -50,6 +70,12 @@ pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, 
         button(POINTER, "Mouse", BS_AUTOCHECKBOX as u32);
         button(SAVE, "Save settings", 0);
         button(FORGET, "Forget", 0);
+        button(
+            login::ALLOW,
+            "Allow paired host at Windows sign-in",
+            BS_AUTOCHECKBOX as u32,
+        );
+        button(login::APPLY, "Apply sign-in setting", 0);
     }
 }
 
@@ -60,7 +86,81 @@ pub(super) fn directory() -> Result<PathBuf> {
     .join("TideDesk Keyboard Share")
     .join("Computers"))
 }
+fn save_mode(number: usize, name: &str, digit: usize, mode: Mode) -> Result<()> {
+    let dir = directory()?;
+    fs::create_dir_all(&dir)?;
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("routing.lock"))?;
+    lock.lock()?;
+    let mut profiles = Profiles::load()?;
+    profiles.assign(Profile {
+        number,
+        name: name.into(),
+        digit,
+        mode,
+    });
+    profiles.save()
+}
 impl App {
+    /// Ctrl+Alt+M while input is on this PC; the keyboard hook takes it while the keyboard
+    /// is on a guest. If another app holds the shortcut, the tray menu still has it.
+    pub(super) fn register_toggles(&self) {
+        unsafe {
+            RegisterHotKey(
+                self.hwnd,
+                TOGGLE_MOUSE,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                VK_M,
+            );
+        }
+    }
+    /// The devices the tray menu shows: the guest being controlled, or the last one chosen.
+    pub(super) fn toggle_state(&self) -> Option<Mode> {
+        self.slots[self.selected].as_ref().map(|d| d.mode)
+    }
+    /// Turns the mouse on or off for the active guest only. While off, the mouse stays
+    /// on this PC; turned on, it follows the keyboard to that guest.
+    pub(super) fn toggle_mouse(&mut self) {
+        let flag = 2;
+        let i = self.selected;
+        let Some(d) = self.slots[i].as_ref() else {
+            self.text(STATUS, "Pair a computer first.");
+            return;
+        };
+        let device = Mode(flag).label();
+        if d.approved.0 & flag == 0 {
+            let note = format!(
+                "{} did not allow the {device}. Pair again with it ticked.",
+                d.name
+            );
+            self.text(STATUS, &note);
+            return;
+        }
+        let mode = with_keyboard(Mode(d.mode.0 ^ flag), d.approved);
+        let (number, name, digit) = (d.number, d.name.clone(), d.digit);
+        let was_active = self.active;
+        // Leave and re-enter once Ctrl+Alt are up: held keys are released on the guest
+        // and the hooks then match the devices.
+        self.local();
+        self.slots[i].as_mut().unwrap().mode = mode;
+        if was_active && mode.0 != 0 {
+            self.pending = Some(i);
+        }
+        let state = if mode.0 & flag != 0 { "on" } else { "off" };
+        let mut note = format!("The {device} is {state} for {name}.");
+        if let Err(e) = save_mode(number, &name, digit, mode) {
+            note = format!("{note} It was not saved: {e}");
+        }
+        self.show_slots();
+        if self.settings_page {
+            self.show_profile();
+        }
+        self.refresh();
+        self.text(STATUS, &note);
+    }
     pub(super) fn switch_digit(&mut self, digit: usize) -> bool {
         if let Some(i) = self
             .slots
@@ -106,7 +206,7 @@ impl App {
         };
         let d = self.slots[i].as_mut().unwrap();
         if let Some(p) = profiles.find(d.number, &d.name) {
-            d.mode = Mode(p.mode.0 & d.approved.0);
+            d.mode = with_keyboard(p.mode, d.approved);
         }
         let digit = profiles.shortcut(d.number, &d.name);
         let _ = self.bind_digit(i, digit);
@@ -143,6 +243,9 @@ impl App {
                 }
             }
         }
+        if let Some((name, _)) = &self.enrolled_peer {
+            names.push(name.clone());
+        }
         names.sort();
         names.dedup();
         unsafe {
@@ -166,6 +269,7 @@ impl App {
             .get(unsafe { SendDlgItemMessageW(self.hwnd, COMPUTER, CB_GETCURSEL, 0, 0) } as usize)
     }
     pub(super) fn show_profile(&self) {
+        login::refresh(self);
         let name = self.profile();
         let live = name.and_then(|n| self.slots.iter().flatten().find(|d| &d.name == n));
         let profiles = Profiles::load().unwrap_or_default();
@@ -177,11 +281,19 @@ impl App {
             .or(saved)
             .unwrap_or((1, Mode(0)));
         self.enabled(SAVE, name.is_some());
-        self.enabled(FORGET, saved.is_some());
+        self.enabled(
+            FORGET,
+            saved.is_some()
+                || self
+                    .enrolled_peer
+                    .as_ref()
+                    .is_some_and(|(peer, _)| Some(peer) == name),
+        );
+        let mode = Mode(mode.0 | 1);
         for (id, flag) in [(KEYS, 1), (POINTER, 2)] {
             self.enabled(
                 id,
-                name.is_some() && live.is_none_or(|d| d.approved.0 & flag != 0),
+                id == POINTER && name.is_some() && live.is_none_or(|d| d.approved.0 & flag != 0),
             );
             unsafe {
                 SendDlgItemMessageW(self.hwnd, id, BM_SETCHECK, (mode.0 & flag != 0) as usize, 0);
@@ -196,7 +308,11 @@ impl App {
                 0,
             );
         }
-        self.text(STATUS,if name.is_none(){"Pair a computer to configure its shortcut and input devices."}else{"The shortcut switches the checked devices. Unchecked devices stay on this PC. F12 returns control here."});
+        if let Some(note) = login::outdated(self) {
+            self.text(STATUS, &note);
+        } else {
+            self.text(STATUS,if name.is_none(){"Pair a computer to configure its shortcut and input devices."}else{"The shortcut moves the keyboard, and the mouse if checked, to this computer. Ctrl+Alt+M turns the mouse on or off for the computer you are on. F12 returns control here."});
+        }
     }
     pub(super) fn change_profile(&mut self, id: i32) -> Result<()> {
         let name = self.profile().cloned().context("Select a computer")?;
@@ -218,6 +334,24 @@ impl App {
             .or_else(|| profiles.find(0, &name).map(|p| p.number))
             .unwrap_or(0);
         if id == FORGET {
+            if let Some((peer_name, dir)) = &self.enrolled_peer
+                && *peer_name == name
+            {
+                network::enrollment::forget(dir)?;
+                Self::forget_enrolled();
+                self.enrolled_listener = None;
+                self.enrolled_peer = None;
+                if self.joining.is_some() && self.remote == name {
+                    self.cancel.store(true, Ordering::Release);
+                }
+                if let Some(i) = slot {
+                    self.slots[i]
+                        .as_ref()
+                        .unwrap()
+                        .cancel
+                        .store(true, Ordering::Release);
+                }
+            }
             profiles.remove(number, &name);
             profiles.save()?;
             self.update_shortcuts(&profiles);
@@ -241,7 +375,7 @@ impl App {
         ensure!((1..=10).contains(&digit), "Select a shortcut");
         let digit = if digit == 10 { 0 } else { digit };
         let checked = |id| unsafe { SendDlgItemMessageW(self.hwnd, id, BM_GETCHECK, 0, 0) == 1 };
-        let mode = Mode(checked(KEYS) as u8 + 2 * checked(POINTER) as u8);
+        let mode = Mode(1 + 2 * checked(POINTER) as u8);
         if let Some(i) = slot {
             ensure!(
                 mode.0 & !self.slots[i].as_ref().unwrap().approved.0 == 0,
@@ -277,5 +411,17 @@ impl App {
         self.show_profile();
         self.text(STATUS, "Settings saved.");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_always_follows_the_guest_within_its_approval() {
+        assert_eq!(with_keyboard(Mode(0), Mode(3)), Mode(1));
+        assert_eq!(with_keyboard(Mode(2), Mode(3)), Mode(3));
+        assert_eq!(with_keyboard(Mode(3), Mode(1)), Mode(1));
+        assert_eq!(with_keyboard(Mode(1), Mode(3)), Mode(1));
     }
 }

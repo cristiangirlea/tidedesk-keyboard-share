@@ -167,11 +167,20 @@ pub fn agent() -> Result<()> {
             continue;
         };
         let Ok(s) = TcpStream::connect(("127.0.0.1", PORT)) else {
+            // Revoked access ends the agent; Settings starts a new one if it is enabled again.
+            use tidedesk_input_share::login_pair;
+            if login_pair::packaged()
+                && login_pair::grant_key(false)
+                    .and_then(|k| Ok(k.get_value::<String, _>("AllowedHost")?))
+                    .is_err()
+            {
+                return Ok(());
+            }
             thread::sleep(Duration::from_millis(250));
             continue;
         };
         let mut roots = RootCertStore::empty();
-        let cert = std::fs::read(std::env::current_exe()?.with_file_name("broker.der"))?;
+        let cert = tidedesk_input_share::login_pair::guest_certificate()?;
         roots.add(CertificateDer::from(cert))?;
         let mut client = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
             .with_root_certificates(roots)

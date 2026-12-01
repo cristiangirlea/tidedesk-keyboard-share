@@ -2,7 +2,10 @@
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap rescap">
+         xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+         IgnorableNamespaces="uap rescap desktop6 desktop desktop2">
   <Identity Name="IDENTITY" Publisher="PUBLISHER" Version="VERSION" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>TideDesk Keyboard Share</DisplayName>
@@ -16,7 +19,23 @@
     <Application Id="KeyboardShare" Executable="TideDeskKeyboardShare.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="TideDesk Keyboard Share" Description="Share your keyboard and mouse on the local network."
         Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" BackgroundColor="transparent" />
+      <Extensions>
+        <desktop6:Extension Category="windows.service" Executable="LoginReceiver.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop6:Service Name="TideDeskKeyboardShareLogin" StartupType="auto" StartAccount="localSystem" Arguments="service" />
+        </desktop6:Extension>
+        <desktop:Extension Category="windows.startupTask" Executable="LoginReceiver.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="TideDeskDesktopInput" Enabled="true" DisplayName="TideDesk Keyboard Share desktop input" />
+        </desktop:Extension>
+      </Extensions>
     </Application>
   </Applications>
-  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+  <Extensions>
+    <!-- Windows keeps this rule on the current version's executable across updates. -->
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="TideDeskKeyboardShare.exe">
+        <desktop2:Rule Direction="in" IPProtocol="UDP" LocalPortMin="48371" LocalPortMax="48375" Profile="domainAndPrivate" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
+  <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="packagedServices" /><rescap:Capability Name="localSystemServices" /><rescap:Capability Name="allowElevation" /></Capabilities>
 </Package>

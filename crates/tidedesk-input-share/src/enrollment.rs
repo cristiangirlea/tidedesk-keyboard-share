@@ -24,10 +24,10 @@ pub fn identity(dir: &Path) -> Result<Identity> {
         let mut data = u32::try_from(cert.len())?.to_be_bytes().to_vec();
         data.extend(cert.as_ref());
         data.extend(generated.key_pair.serialize_der());
-        if let Err(err) = publish(&path, &data) {
-            if !path.try_exists()? {
-                return Err(err);
-            }
+        if let Err(err) = publish(&path, &data)
+            && !path.try_exists()?
+        {
+            return Err(err);
         }
     }
     let data = fs::read(path)?;
@@ -61,9 +61,34 @@ pub fn peer(dir: &Path) -> Result<CertificateDer<'static>> {
     Ok(fs::read(dir.join("peer.der"))?.into())
 }
 
+/// Revoke this enrollment while keeping the local device identity.
+pub fn forget(dir: &Path) -> Result<()> {
+    match fs::remove_file(dir.join("peer.der")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgetting_survives_reopen_and_keeps_local_identity() {
+        let local = tempfile::tempdir().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        let id = identity(local.path()).unwrap();
+        enroll(
+            local.path(),
+            identity(remote.path()).unwrap().certificate.as_ref(),
+        )
+        .unwrap();
+        forget(local.path()).unwrap();
+        forget(local.path()).unwrap();
+        assert!(peer(local.path()).is_err());
+        assert_eq!(identity(local.path()).unwrap().certificate, id.certificate);
+    }
 
     #[test]
     fn same_identity_survives_concurrent_first_start() {

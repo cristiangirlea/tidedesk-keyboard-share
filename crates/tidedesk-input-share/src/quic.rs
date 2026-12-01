@@ -20,7 +20,12 @@ fn transport() -> Arc<TransportConfig> {
         .max_concurrent_uni_streams(0u8.into())
         .receive_window(8192u32.into())
         .stream_receive_window(8192u32.into())
-        .keep_alive_interval(Some(Duration::from_secs(1)));
+        .keep_alive_interval(Some(Duration::from_secs(1)))
+        // With a keep-alive every second, five silent seconds mean the peer restarted or
+        // left; the host then listens again instead of holding a dead guest for 30 s.
+        .max_idle_timeout(Some(
+            quinn::IdleTimeout::try_from(Duration::from_secs(5)).expect("valid idle timeout"),
+        ));
     Arc::new(t)
 }
 pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
@@ -37,6 +42,8 @@ pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
+    #[cfg(windows)]
+    tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     Ok((server_endpoint(addr, tls)?, cert.to_vec()))
 }
 pub(super) fn server_endpoint(addr: SocketAddr, tls: ServerConfig) -> Result<Endpoint> {
@@ -73,6 +80,14 @@ pub(super) struct Wire {
     pub(super) limit: Duration,
 }
 impl Wire {
+    #[cfg(windows)]
+    pub(super) fn local_port(&self) -> Result<u16> {
+        Ok(self._endpoint.local_addr()?.port())
+    }
+    #[cfg(windows)]
+    pub(super) fn remote(&self) -> SocketAddr {
+        self.conn.remote_address()
+    }
     pub(super) fn halves(&mut self) -> (impl Read + Send + '_, impl Write + '_) {
         (
             StreamReader(&mut self.recv, &self.cancel, self.limit),
@@ -100,11 +115,14 @@ impl Wire {
     pub(super) fn reports_route(&self) -> bool {
         matches!(
             self.protocol().as_deref(),
-            Some(b"tidedesk-input/6" | b"tidedesk-input/7")
+            Some(b"tidedesk-input/6" | b"tidedesk-input/7" | b"tidedesk-input/8")
         )
     }
     pub(super) fn numbered(&self) -> bool {
-        self.protocol().as_deref() == Some(b"tidedesk-input/7")
+        matches!(
+            self.protocol().as_deref(),
+            Some(b"tidedesk-input/7" | b"tidedesk-input/8")
+        )
     }
     pub(super) fn binding(&self) -> Result<[u8; 32]> {
         let mut key = [0; 32];
@@ -192,7 +210,61 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
+    #[cfg(windows)]
+    if crate::login_pair::guest_certificate().is_ok() {
+        tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
+    }
     dial_tls(p.addr, tls, cancel)
+}
+/// Dials every host port at once. A port busy at pairing time moves the host's
+/// listener, and only the pinned peer can complete the TLS handshake on any of them.
+pub(super) fn dial_tls_any(addr: SocketAddr, tls: ClientConfig, cancel: &Cancel) -> Result<Wire> {
+    const PORTS: std::ops::RangeInclusive<u16> = 48372..=48375;
+    if !PORTS.contains(&addr.port()) {
+        return dial_tls(addr, tls, cancel);
+    }
+    let (tx, rx) = mpsc::channel();
+    let mut attempts = Vec::new();
+    for port in std::iter::once(addr.port()).chain(PORTS.filter(|&p| p != addr.port())) {
+        let stop: Cancel = Arc::new(AtomicBool::new(false));
+        let (tx, tls, attempt) = (tx.clone(), tls.clone(), stop.clone());
+        thread::spawn(move || {
+            let _ = tx.send((
+                port,
+                dial_tls(SocketAddr::new(addr.ip(), port), tls, &attempt),
+            ));
+        });
+        attempts.push(stop);
+    }
+    drop(tx);
+    let stop_all = || {
+        attempts
+            .iter()
+            .for_each(|s| s.store(true, Ordering::Release))
+    };
+    let mut first_error = None;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            stop_all();
+            bail!("Cancelled");
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok((_, Ok(mut wire))) => {
+                stop_all();
+                wire.cancel = cancel.clone();
+                return Ok(wire);
+            }
+            Ok((port, Err(e))) => {
+                if port == addr.port() || first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(first_error.unwrap_or_else(|| anyhow!("Host unreachable")));
+            }
+        }
+    }
 }
 pub(super) fn dial_tls(addr: SocketAddr, tls: ClientConfig, cancel: &Cancel) -> Result<Wire> {
     let mut cfg = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));

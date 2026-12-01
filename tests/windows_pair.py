@@ -235,7 +235,7 @@ try:
                 win32gui.SendMessage(child(sender,119),win32con.CB_SETCURSEL,2,0)
                 click(sender,122)
                 wait(lambda:"Settings saved" in label(sender),"Could not transfer shortcut: "+label(sender))
-                click(sender,117)
+                click(sender,115)
                 switch(sender,3,"Sharing keyboard with Machine-1")
                 switch(sender,3,"local")
                 click(sender,108)
@@ -274,14 +274,22 @@ try:
         os.environ['LOCALAPPDATA'] = settings_root.name
         sender = launch()
         receiver = launch("Settings-" + uuid.uuid4().hex[:8])
-        pair(sender, receiver, 1, with_mouse=True)
+        # The physical QA host may already own the global Ctrl+Alt+1 shortcut.
+        pair(sender, receiver, 0, with_mouse=True)
         click(sender, 117)
+        click(sender, 117)
+        assert label(sender, 2) == "Settings"
+        click(receiver, 117)
+        click(receiver, 117)
+        assert label(receiver, 2) == "Settings"
+        click(receiver, 116)
+        assert label(receiver, 2) == "Connected to host"
         assert win32gui.IsWindowVisible(child(sender, 119))
         win32gui.SendMessage(child(sender, 119), win32con.CB_SETCURSEL, 8, 0)
         click(sender, 121)
         click(sender, 122)
         wait(lambda: "Settings saved" in label(sender), "Could not save computer")
-        click(sender, 117)
+        click(sender, 115)
         switch(sender, 9, "Sharing keyboard with")
         switch(sender, 9, "Input is local")
         click(receiver, 108)

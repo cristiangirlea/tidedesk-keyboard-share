@@ -3,12 +3,13 @@ use anyhow::{Context, Result, bail, ensure};
 use if_addrs::IfAddr;
 use std::{
     net::{Ipv4Addr, UdpSocket},
+    os::windows::process::CommandExt,
     path::PathBuf,
     ptr::null,
 };
 use windows_sys::Win32::{
     Foundation::HWND,
-    System::SystemInformation::GetSystemDirectoryW,
+    System::{SystemInformation::GetSystemDirectoryW, Threading::CREATE_NO_WINDOW},
     UI::{
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
@@ -20,7 +21,7 @@ use windows_sys::Win32::{
 fn wide(v: &str) -> Vec<u16> {
     v.encode_utf16().chain(Some(0)).collect()
 }
-pub fn request(window: HWND) -> Result<()> {
+pub fn request(window: HWND) -> Result<Outcome> {
     // Selecting a route does not send a datagram.
     let s = UdpSocket::bind("0.0.0.0:0")?;
     s.connect("192.0.2.1:9")?;
@@ -39,10 +40,42 @@ pub fn request(window: HWND) -> Result<()> {
         "Invalid LAN mask"
     );
     let subnet = Ipv4Addr::from(u32::from(addr.ip) & mask);
-    let message = format!(
-        "Allow Keyboard Share to receive UDP on ports 48371 through 48375 at {} from {subnet}/{prefix}?\n\nWindows will ask for administrator permission. The rule applies on this subnet, including when Windows labels it Public. It remains until removed in Windows Defender Firewall.",
-        addr.ip
+    let mut dir = [0u16; 32768];
+    let n = unsafe { GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
+    ensure!(
+        n > 0 && n < dir.len(),
+        "Windows system directory unavailable"
     );
+    let netsh = PathBuf::from(String::from_utf16(&dir[..n])?).join("netsh.exe");
+    let path = std::env::current_exe()?;
+    let name = format!("TideDesk Keyboard Share LAN {subnet}/{prefix}");
+    // Reading rules needs no administrator; an update or a new address leaves the
+    // rule naming an old executable or address, which only needs changing.
+    let shown = std::process::Command::new(&netsh)
+        .args(["advfirewall", "firewall", "show", "rule"])
+        .arg(format!("name={name}"))
+        .arg("verbose")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    let found = shown.status.success();
+    let text = String::from_utf8_lossy(&shown.stdout).to_lowercase();
+    let current = found
+        && text.contains(&path.display().to_string().to_lowercase())
+        && text.contains(&format!("{}/32", addr.ip));
+    if current {
+        return Ok(Outcome::AlreadyAllowed);
+    }
+    let message = if found {
+        format!(
+            "Keyboard Share was allowed on {subnet}/{prefix} for an earlier version or address. Update the rule for this version at {}?\n\nWindows will ask for administrator permission.",
+            addr.ip
+        )
+    } else {
+        format!(
+            "Allow Keyboard Share to receive UDP on ports 48371 through 48375 at {} from {subnet}/{prefix}?\n\nWindows will ask for administrator permission. The rule applies on this subnet, including when Windows labels it Public. It remains until removed in Windows Defender Firewall.",
+            addr.ip
+        )
+    };
     if unsafe {
         MessageBoxW(
             window,
@@ -52,21 +85,21 @@ pub fn request(window: HWND) -> Result<()> {
         )
     } != IDYES
     {
-        return Ok(());
+        return Ok(Outcome::Declined);
     }
-    let mut dir = [0u16; 32768];
-    let n = unsafe { GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
-    ensure!(
-        n > 0 && n < dir.len(),
-        "Windows system directory unavailable"
-    );
-    let netsh = PathBuf::from(String::from_utf16(&dir[..n])?).join("netsh.exe");
-    let path = std::env::current_exe()?;
-    let args = format!(
-        "advfirewall firewall add rule name=\"TideDesk Keyboard Share LAN {subnet}/{prefix}\" dir=in action=allow protocol=UDP localport=48371-48375 localip={} remoteip={subnet}/{prefix} profile=any program=\"{}\"",
-        addr.ip,
-        path.display()
-    );
+    let args = if found {
+        format!(
+            "advfirewall firewall set rule name=\"{name}\" new localip={} program=\"{}\"",
+            addr.ip,
+            path.display()
+        )
+    } else {
+        format!(
+            "advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=UDP localport=48371-48375 localip={} remoteip={subnet}/{prefix} profile=any program=\"{}\"",
+            addr.ip,
+            path.display()
+        )
+    };
     let result = unsafe {
         ShellExecuteW(
             window,
@@ -80,5 +113,10 @@ pub fn request(window: HWND) -> Result<()> {
     if (result as isize) <= 32 {
         bail!("Windows did not start the firewall permission request")
     }
-    Ok(())
+    Ok(Outcome::Requested)
+}
+pub enum Outcome {
+    AlreadyAllowed,
+    Declined,
+    Requested,
 }

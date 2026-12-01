@@ -56,6 +56,21 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
     ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
     r.send(approve_both)?;
     if approve_both {
+        #[cfg(windows)]
+        {
+            let Notice::LoginGuest(host_cert, _, granted) = ui.recv_timeout(IO)? else {
+                bail!("Guest did not receive the authenticated host identity")
+            };
+            let Notice::LoginHost(dir, _, allowed) = ui2.recv_timeout(IO)? else {
+                bail!("Host did not bind the guest identity")
+            };
+            ensure!(
+                mode == granted && allowed == mode,
+                "Saved permissions differ"
+            );
+            ensure!(enrollment::identity(&dir)?.certificate.as_ref() == host_cert);
+            ensure!(enrollment::peer(&dir)?.as_ref() == login_pair::guest_certificate()?);
+        }
         let Notice::GuestNumber(n) = ui.recv_timeout(IO)? else {
             bail!("Missing receiver number")
         };
@@ -308,4 +323,66 @@ fn loopback_rtt() -> Result<()> {
     );
     drop(s);
     t.join().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_configuration_and_device_lists() {
+    use login_pair::{multi_sz, sets_configuration};
+    assert!(sets_configuration(0, 9, 1));
+    assert!(
+        !sets_configuration(0, 9, 0),
+        "unconfigure is not enumeration"
+    );
+    assert!(!sets_configuration(0x80, 6, 0x100), "GET_DESCRIPTOR");
+    assert!(!sets_configuration(0x21, 9, 0x200), "HID SET_REPORT");
+    let list: Vec<u16> = "ROOT\\USB\\0002\0ROOT\\USB\\0003\0\0"
+        .encode_utf16()
+        .collect();
+    assert_eq!(multi_sz(&list), [r"ROOT\USB\0002", r"ROOT\USB\0003"]);
+    assert!(multi_sz(&[0, 0]).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_reports_and_controller_resets() {
+    use login_pair::{RESET_INTERVAL, queue_report, reset_due};
+    use std::{sync::mpsc, time::Duration};
+    let (tx, rx) = mpsc::sync_channel::<u8>(1);
+    tx.try_send(0).unwrap();
+    assert!(
+        queue_report(tx.try_send(1), false).is_ok(),
+        "full before configuration"
+    );
+    assert!(
+        queue_report(tx.try_send(1), true).is_err(),
+        "full once configured"
+    );
+    drop(rx);
+    assert!(queue_report(tx.try_send(1), false).is_err(), "server gone");
+    let (tx, _rx) = mpsc::sync_channel::<u8>(1);
+    assert!(queue_report(tx.try_send(1), true).is_ok());
+    assert!(reset_due(None));
+    assert!(!reset_due(Some(Duration::from_secs(30))));
+    assert!(!reset_due(Some(RESET_INTERVAL - Duration::from_secs(1))));
+    assert!(reset_due(Some(RESET_INTERVAL)));
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_worker_retry_backoff() {
+    use login_pair::retry_delay;
+    use std::time::Duration;
+    let short = Duration::from_secs(3);
+    let mut d = Duration::ZERO;
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        d = retry_delay(d, short);
+        seen.push(d.as_secs());
+    }
+    assert_eq!(seen, [2, 4, 8, 15, 15, 15]);
+    assert_eq!(
+        retry_delay(Duration::from_secs(15), Duration::from_secs(60)),
+        Duration::ZERO
+    );
 }

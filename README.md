@@ -1,5 +1,7 @@
 # TideDesk Keyboard Share
 
+[Changelog](CHANGELOG.md)
+
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
 ![Windows Connect screen with keyboard and mouse selection](docs/screenshots/windows-connect.png)

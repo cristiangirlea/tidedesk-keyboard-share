@@ -141,12 +141,18 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 } else {
                     h.modifiers &= !bit;
                 }
+                let ctrl_alt = h.modifiers & 3 != 0 && h.modifiers & 12 != 0;
                 if down
-                    && h.modifiers & 3 != 0
-                    && h.modifiers & 12 != 0
+                    && ctrl_alt
                     && (0x31..=0x39).contains(&k.vkCode)
                     && a.switch_digit((k.vkCode - 0x30) as usize)
                 {
+                    return true;
+                }
+                if ctrl_alt && k.vkCode == settings::VK_M {
+                    if down {
+                        a.toggle_mouse();
+                    }
                     return true;
                 }
                 if (1..=127).contains(&k.scanCode) {
