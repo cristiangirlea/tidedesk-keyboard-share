@@ -9,6 +9,8 @@ All notable changes to this project are documented in this file. The format foll
 
 Windows release. Ubuntu and macOS stay at 0.3.10 and pair with it.
 
+Known limitations: Ubuntu and Mac guests reconnect by hand after the host or the guest restarts. Only Windows guests can be used before sign-in, and only with the Microsoft Store package. A Mac host does not yet offer the Windows sign-in support, automatic reconnect or Ctrl+Alt+M and Ctrl+Alt+0. The host itself works once someone is signed in on it.
+
 ### Added
 
 - A Windows guest can let its paired host type and move the mouse at the Windows sign-in screen, before anyone signs in. Access starts off, needs administrator approval in Settings, accepts only the paired host's certificate, and can be turned off again. The Microsoft Store package includes the sign-in service and offers the USBip-win2 driver it uses.

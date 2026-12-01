@@ -10,8 +10,24 @@ use std::{
 };
 
 const PORTS: std::ops::RangeInclusive<u16> = 48372..=48375;
+// Listeners leave the last port to pairing, which falls back to it, so no number of
+// sign-in guests can block a new pairing.
+const LISTEN_PORTS: std::ops::RangeInclusive<u16> = 48372..=48374;
 // An ended session may hold its port for a moment.
 const RETRY: Duration = Duration::from_secs(1);
+
+/// The saved port when it is free, else another; never the pairing port.
+fn listen_port(saved: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
+    std::iter::once(saved)
+        .filter(|p| LISTEN_PORTS.contains(p))
+        .chain(LISTEN_PORTS.filter(|&p| p != saved))
+        .find(|&p| free(p))
+}
+
+/// Where pairing keeps each sign-in guest's pinned identity.
+pub(super) fn peers_root() -> Option<PathBuf> {
+    Some(base()?.join("Login peers"))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Saved {
@@ -23,8 +39,9 @@ pub(super) struct Saved {
 
 impl Saved {
     /// `--enrolled-host <directory> <address> <name> [mode]`, as saved and as accepted
-    /// on the command line.
-    pub fn parse(args: &[String]) -> Result<Self> {
+    /// on the command line. The directory must be one pairing made under `peers`,
+    /// since Forget deletes the identity inside it.
+    pub fn parse(args: &[String], peers: &Path) -> Result<Self> {
         ensure!(
             args.first().map(String::as_str) == Some("--enrolled-host")
                 && matches!(args.len(), 4 | 5),
@@ -39,8 +56,17 @@ impl Saved {
             "Choose a Keyboard Share host port"
         );
         ensure!(!args[3].contains(['\r', '\n']), "Invalid computer name");
+        let dir = PathBuf::from(&args[1]);
+        let pinned = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.len() == 64 && n.bytes().all(|c| c.is_ascii_hexdigit()));
+        ensure!(
+            pinned && dir.parent() == Some(peers),
+            "Invalid enrollment directory"
+        );
         Ok(Self {
-            dir: PathBuf::from(&args[1]),
+            dir,
             addr,
             name: args[3].clone(),
             mode,
@@ -76,10 +102,11 @@ pub(super) fn load() -> Vec<Saved> {
     load_from(&base, &dir)
 }
 fn load_from(base: &Path, dir: &Path) -> Vec<Saved> {
+    let peers = base.join("Login peers");
     let legacy = base.join("enrolled-host");
     if let Ok(text) = std::fs::read_to_string(&legacy) {
         let args: Vec<String> = text.lines().map(str::to_owned).collect();
-        if let Ok(saved) = Saved::parse(&args) {
+        if let Ok(saved) = Saved::parse(&args, &peers) {
             let _ = save_in(dir, &saved);
         }
         let _ = std::fs::remove_file(legacy);
@@ -92,7 +119,7 @@ fn load_from(base: &Path, dir: &Path) -> Vec<Saved> {
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| {
             let args: Vec<String> = text.lines().map(str::to_owned).collect();
-            Saved::parse(&args).ok()
+            Saved::parse(&args, &peers).ok()
         })
         .collect();
     saved.sort_by(|a, b| a.name.cmp(&b.name));
@@ -139,13 +166,12 @@ impl Listener {
         let identity = network::enrollment::identity(&self.saved.dir)?;
         let preferred = u32::from(self.saved.addr.port() - 48371);
         let number = network::guest_numbers::number_for(peer.as_ref(), preferred)? as usize;
-        // The saved port first; the guest finds the host on any of them.
-        let saved = self.saved.addr;
-        let addr = std::iter::once(saved.port())
-            .chain(PORTS.filter(|&p| p != saved.port()))
-            .map(|p| SocketAddrV4::new(*saved.ip(), p))
-            .find(|a| UdpSocket::bind(a).is_ok())
+        // Bound on every address like pairing, so the two clash cleanly on a port
+        // instead of sharing it; the guest finds the host on any of them.
+        let any = |p| SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, p);
+        let port = listen_port(self.saved.addr.port(), |p| UdpSocket::bind(any(p)).is_ok())
             .context("Every Keyboard Share port is in use")?;
+        let addr = any(port);
         let (events, queue) = mpsc::sync_channel(512);
         let (tx, updates) = mpsc::channel();
         let cancel: Cancel = Arc::new(AtomicBool::new(false));
@@ -262,10 +288,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PEERS: &str = "C:\\Users\\a\\AppData\\Local\\TideDesk Keyboard Share\\Login peers";
+    fn guest(n: char) -> String {
+        format!("{PEERS}\\{}", n.to_string().repeat(64))
+    }
     fn args(port: u16, name: &str) -> Vec<String> {
         [
             "--enrolled-host",
-            "C:\\peers\\ab12",
+            &guest('a'),
             &format!("192.168.1.20:{port}"),
             name,
             "3",
@@ -274,30 +304,47 @@ mod tests {
         .to_vec()
     }
     #[test]
-    fn saved_listeners_accept_only_lan_hosts_and_app_ports() {
-        let s = Saved::parse(&args(48373, "Laptop (192.168.1.30)")).unwrap();
-        assert_eq!(Saved::parse(&s.args()).unwrap(), s);
-        assert!(Saved::parse(&args(80, "Laptop")).is_err());
+    fn saved_listeners_accept_only_lan_hosts_app_ports_and_paired_folders() {
+        let peers = Path::new(PEERS);
+        let s = Saved::parse(&args(48373, "Laptop (192.168.1.30)"), peers).unwrap();
+        assert_eq!(Saved::parse(&s.args(), peers).unwrap(), s);
+        assert!(Saved::parse(&args(80, "Laptop"), peers).is_err());
         let mut public = args(48372, "Laptop");
         public[2] = "8.8.8.8:48372".into();
-        assert!(Saved::parse(&public).is_err());
-        assert!(Saved::parse(&args(48372, "Two\nlines")).is_err());
+        assert!(Saved::parse(&public, peers).is_err());
+        assert!(Saved::parse(&args(48372, "Two\nlines"), peers).is_err());
         let mut mode = args(48372, "Laptop");
         mode[4] = "4".into();
-        assert!(Saved::parse(&mode).is_err());
+        assert!(Saved::parse(&mode, peers).is_err());
+        for dir in [
+            "C:\\Windows\\System32",
+            &format!("{PEERS}\\short"),
+            &format!("{PEERS}\\..\\{}", "a".repeat(64)),
+        ] {
+            let mut elsewhere = args(48372, "Laptop");
+            elsewhere[1] = dir.to_owned();
+            assert!(Saved::parse(&elsewhere, peers).is_err(), "{dir}");
+        }
+    }
+    #[test]
+    fn listeners_prefer_the_saved_port_and_never_take_the_pairing_port() {
+        assert_eq!(listen_port(48373, |_| true), Some(48373));
+        assert_eq!(listen_port(48373, |p| p != 48373), Some(48372));
+        assert_eq!(listen_port(48375, |_| true), Some(48372), "pairing's port");
+        assert_eq!(listen_port(48372, |p| p == 48375), None);
     }
     #[test]
     fn one_record_per_guest_and_the_old_record_moves_in() {
         let base = tempfile::tempdir().unwrap();
+        let peers = base.path().join("Login peers");
         let dir = base.path().join("Sign-in guests");
-        std::fs::write(
-            base.path().join("enrolled-host"),
-            args(48372, "Laptop").join("\n"),
-        )
-        .unwrap();
-        let mut other = Saved::parse(&args(48373, "Desk")).unwrap();
-        other.dir = PathBuf::from("C:\\peers\\cd34");
-        save_in(&dir, &other).unwrap();
+        let mut laptop = args(48372, "Laptop");
+        laptop[1] = peers.join("a".repeat(64)).to_string_lossy().into_owned();
+        std::fs::write(base.path().join("enrolled-host"), laptop.join("\n")).unwrap();
+        let mut desk = Saved::parse(&laptop, &peers).unwrap();
+        desk.dir = peers.join("c".repeat(64));
+        desk.name = "Desk".into();
+        save_in(&dir, &desk).unwrap();
         let all = load_from(base.path(), &dir);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].name, "Desk");

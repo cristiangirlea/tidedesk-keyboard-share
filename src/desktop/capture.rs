@@ -36,6 +36,63 @@ pub(super) fn released() -> bool {
         .all(|v| GetAsyncKeyState(*v as i32) >= 0)
     }
 }
+/// Ctrl+Alt+M and Ctrl+Alt+0 while a guest is connected and the routing hook has
+/// not taken the key. Unlike a registered hotkey, a hook tells AltGr apart, so
+/// characters such as µ and } still type on the host.
+pub(super) struct Shortcuts(HHOOK);
+impl Shortcuts {
+    pub(super) fn install() -> Option<Self> {
+        let hook = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(shortcut), GetModuleHandleW(null()), 0)
+        };
+        (!hook.is_null()).then_some(Self(hook))
+    }
+}
+impl Drop for Shortcuts {
+    fn drop(&mut self) {
+        unsafe {
+            UnhookWindowsHookEx(self.0);
+        }
+    }
+}
+unsafe extern "system" fn shortcut(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if n == HC_ACTION as i32 {
+            let k = &*(l as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != INPUT_TAG && matches!(k.vkCode, settings::VK_M | settings::VK_0) {
+                // Modifiers pressed earlier are already in the asynchronous state.
+                let held = |vk: u16| GetAsyncKeyState(i32::from(vk)) < 0;
+                let modifiers = held(VK_LCONTROL) as u8
+                    | (held(VK_RCONTROL) as u8) << 1
+                    | (held(VK_LMENU) as u8) << 2
+                    | (held(VK_RMENU) as u8) << 3;
+                if settings::ctrl_alt(modifiers) {
+                    let down = k.flags & LLKHF_UP == 0;
+                    let handled = APP.with(|cell| {
+                        let Ok(mut app) = cell.try_borrow_mut() else {
+                            return false;
+                        };
+                        let Some(a) = app.as_mut() else {
+                            return false;
+                        };
+                        if down {
+                            if k.vkCode == settings::VK_M {
+                                a.toggle_mouse();
+                            } else {
+                                a.local();
+                            }
+                        }
+                        true
+                    });
+                    if handled {
+                        return 1;
+                    }
+                }
+            }
+        }
+        CallNextHookEx(null_mut(), n, w, l)
+    }
+}
 pub(super) struct Hooks {
     keyboard: HHOOK,
     mouse: HHOOK,

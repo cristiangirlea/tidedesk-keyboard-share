@@ -10,9 +10,6 @@ pub(super) const KEYS: i32 = 120;
 pub(super) const POINTER: i32 = 121;
 pub(super) const SAVE: i32 = 122;
 pub(super) const FORGET: i32 = 123;
-// Hotkey id beside the Ctrl+Alt+1..9 ids.
-pub(super) const TOGGLE_MOUSE: i32 = 21;
-pub(super) const HOME: i32 = 22;
 pub(super) const VK_M: u32 = 0x4D;
 pub(super) const VK_0: u32 = 0x30;
 /// Held modifiers as bits: left Ctrl 1, right Ctrl 2, left Alt 4, right Alt 8.
@@ -115,22 +112,12 @@ fn save_mode(number: usize, name: &str, digit: usize, mode: Mode) -> Result<()> 
 impl App {
     /// Ctrl+Alt+M while input is on this PC; the keyboard hook takes it while the keyboard
     /// is on a guest. If another app holds the shortcut, the tray menu still has it.
-    /// Holds the shortcuts only while a guest is connected, so other apps keep them.
+    /// Watches for Ctrl+Alt+M and Ctrl+Alt+0 only while a guest is connected, so
+    /// other apps keep those keys otherwise.
     pub(super) fn sync_toggles(&mut self) {
         let wanted = self.slots.iter().any(Option::is_some);
-        if wanted == self.toggles {
-            return;
-        }
-        self.toggles = wanted;
-        unsafe {
-            // Ctrl+Alt+0 also returns a mouse shared without its keyboard.
-            for (id, vk) in [(TOGGLE_MOUSE, VK_M), (HOME, VK_0)] {
-                if wanted {
-                    RegisterHotKey(self.hwnd, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk);
-                } else {
-                    UnregisterHotKey(self.hwnd, id);
-                }
-            }
+        if wanted != self.toggles.is_some() {
+            self.toggles = wanted.then(capture::Shortcuts::install).flatten();
         }
     }
     /// The devices the tray menu shows: the guest being controlled, or the last one chosen.

@@ -54,7 +54,7 @@ struct App {
     active: bool,
     closing: bool,
     listeners: Vec<listeners::Listener>,
-    toggles: bool,
+    toggles: Option<capture::Shortcuts>,
     login_guest: Option<login::Grant>,
     login_change: Option<(std::os::windows::io::OwnedHandle, bool)>,
     slots: Vec<Option<Device>>,
@@ -252,7 +252,7 @@ impl App {
                     .into_iter()
                     .map(listeners::Listener::new)
                     .collect(),
-                toggles: false,
+                toggles: None,
                 login_guest: login::Grant::load().ok(),
                 login_change: None,
                 slots: vec![None],
@@ -502,7 +502,10 @@ impl App {
                         self.remote.clone(),
                         mode.0.to_string(),
                     ];
-                    match listeners::Saved::parse(&args) {
+                    match listeners::Saved::parse(
+                        &args,
+                        &listeners::peers_root().unwrap_or_default(),
+                    ) {
                         Ok(saved) => self.add_listener(saved),
                         Err(e) => self.text(STATUS, &format!("{e:#}")),
                     }
@@ -864,14 +867,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     s.switch_digit(p);
                     Some(0)
                 }
-                WM_HOTKEY if p == settings::HOME as usize => {
-                    s.local();
-                    Some(0)
-                }
-                WM_HOTKEY if p == settings::TOGGLE_MOUSE as usize => {
-                    s.toggle_mouse();
-                    Some(0)
-                }
+
                 WM_COMMAND if p == tray::MOUSE => {
                     s.toggle_mouse();
                     Some(0)
@@ -952,7 +948,7 @@ pub fn run() {
             APP.with(|cell| {
                 let mut state = cell.borrow_mut();
                 let app = state.as_mut().unwrap();
-                match listeners::Saved::parse(&args) {
+                match listeners::Saved::parse(&args, &listeners::peers_root().unwrap_or_default()) {
                     Ok(saved) => app.add_listener(saved),
                     Err(error) => app.text(STATUS, &format!("{error:#}")),
                 }
