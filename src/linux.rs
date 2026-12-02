@@ -1,5 +1,6 @@
 //! Native Ubuntu receiver. Zenity supplies GTK dialogs for the desktop session.
 mod indicator;
+pub mod login;
 use anyhow::{Context, Result, ensure};
 use indicator::{Action, Indicator, State};
 use ksni::blocking::{Handle, TrayMethods};
@@ -71,11 +72,20 @@ pub fn run() -> Result<()> {
         guest: None,
         detail: "Disconnected".into(),
         saved: saved.as_ref().map(|h| h.name.clone()),
+        login: login::available().then(login::enabled),
         actions: sender,
     }
     .spawn()
     .context("Opening the Keyboard Share panel icon. On GNOME, enable AppIndicators.")?;
-    let mut next = saved.as_ref().map(|_| Action::Reconnect);
+    // While the login-screen service is on, it alone dials the host.
+    let service = login::available() && login::enabled();
+    if service {
+        panel.update(|p| p.detail = SERVICE.into());
+    }
+    let mut next = saved
+        .as_ref()
+        .filter(|_| !service)
+        .map(|_| Action::Reconnect);
     loop {
         let action = match next.take() {
             Some(action) => action,
@@ -87,6 +97,26 @@ pub fn run() -> Result<()> {
         let result = match action {
             Action::Quit => break,
             Action::Disconnect => continue,
+            Action::LoginOff => {
+                let result = login::disable();
+                panel.update(|p| p.login = Some(login::enabled()));
+                result
+            }
+            Action::LoginOn => match allow_login_screen(&panel, &commands, &store) {
+                Ok(true) => {
+                    saved = None;
+                    panel.update(|p| {
+                        p.saved = None;
+                        p.login = Some(login::enabled());
+                        p.state = State::Offline;
+                        p.guest = None;
+                        p.detail = SERVICE.into();
+                    });
+                    continue;
+                }
+                Ok(false) => Ok(()),
+                Err(e) => Err(e),
+            },
             Action::Forget => {
                 let result = forget(&store);
                 saved = None;
@@ -109,7 +139,7 @@ pub fn run() -> Result<()> {
                     p.state = State::Pairing;
                     p.detail = "Pairing with a host…".into();
                 });
-                match pair(&panel, &commands, &store) {
+                match pair(&panel, &commands, &store, None) {
                     (Some(host), stop) => {
                         panel.update(|p| p.saved = Some(host.name.clone()));
                         saved = Some(host);
@@ -245,9 +275,10 @@ fn pair(
     panel: &Handle<Indicator>,
     commands: &mpsc::Receiver<Action>,
     store: &GuestStore,
+    service: Option<&[u8]>,
 ) -> (Option<SavedHost>, Stop) {
     let mut saved = None;
-    let stop = match pair_session(panel, commands, store, &mut saved) {
+    let stop = match pair_session(panel, commands, store, service, &mut saved) {
         Ok(Some(action)) => Stop::User(action),
         Ok(None) => Stop::Ended(Ok(())),
         Err(e) => Stop::Ended(Err(e)),
@@ -259,6 +290,7 @@ fn pair_session(
     panel: &Handle<Indicator>,
     commands: &mpsc::Receiver<Action>,
     store: &GuestStore,
+    service: Option<&[u8]>,
     saved: &mut Option<SavedHost>,
 ) -> Result<Option<Action>> {
     let Some(mode) = choose(&[
@@ -340,7 +372,10 @@ fn pair_session(
         .find(|p| p.addr.to_string() == addr)
         .context("Select a host")?;
     thread::scope(|scope| -> Result<Option<Action>> {
-        let worker = scope.spawn(|| share::connect(&peer, mode, &tx, &cancel, &mut output));
+        let worker = scope.spawn(|| match service {
+            Some(cert) => share::connect_as(&peer, cert, mode, &tx, &cancel, &mut output),
+            None => share::connect(&peer, mode, &tx, &cancel, &mut output),
+        });
         let mut handle = |notice| -> Result<bool> {
             match notice {
                 Notice::Compare(code, _, choice) => {
@@ -359,6 +394,15 @@ fn pair_session(
                     .is_some();
                     choice.send(accept)?;
                     Ok(accept)
+                }
+                Notice::LoginGuest(cert, addr, granted) if service.is_some() => {
+                    let host = SavedHost::new(cert, addr, granted, &peer.name)?;
+                    login::enable(&host)?;
+                    // The host now pins the service's certificate, not this app's.
+                    forget(store)?;
+                    *saved = Some(host);
+                    // The service takes over from this session.
+                    Ok(false)
                 }
                 Notice::LoginGuest(cert, addr, granted) => {
                     let host = SavedHost::new(cert, addr, granted, &peer.name)?;
@@ -395,6 +439,41 @@ fn pair_session(
             None => connection.map(|()| None),
         }
     })
+}
+
+const SERVICE: &str = "The login-screen service connects to the host";
+
+/// Pairs again, offering the login-screen service's certificate, and asks an
+/// administrator to let the host type at the login screen. True when it is on.
+fn allow_login_screen(
+    panel: &Handle<Indicator>,
+    commands: &mpsc::Receiver<Action>,
+    store: &GuestStore,
+) -> Result<bool> {
+    let cert = login::certificate()?;
+    let go = choose(&[
+        "--question",
+        "--no-markup",
+        "--width=460",
+        "--text",
+        "Let a host type at this computer's login screen, before anyone signs in?\n\n\
+Pair with the host again. Ubuntu then asks for an administrator password. From then on \
+a service connects to that host, also after a restart, and this app no longer does.",
+        "--ok-label=Pair for the login screen",
+        "--cancel-label=Cancel",
+    ])?;
+    if go.is_none() {
+        return Ok(false);
+    }
+    panel.update(|p| {
+        p.state = State::Pairing;
+        p.detail = "Pairing for the login screen…".into();
+    });
+    match pair(panel, commands, store, Some(&cert)) {
+        (Some(_), _) => Ok(true),
+        (None, Stop::Ended(result)) => result.map(|()| false),
+        (None, Stop::User(_)) => Ok(false),
+    }
 }
 
 /// One token per device choice: a grant for the keyboard alone does not cover the mouse.

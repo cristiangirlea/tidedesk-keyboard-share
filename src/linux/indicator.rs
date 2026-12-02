@@ -22,6 +22,10 @@ pub enum Action {
     Reconnect,
     /// Remove the saved host from this computer.
     Forget,
+    /// Pair for the login-screen service and turn it on.
+    LoginOn,
+    /// Turn the login-screen service off.
+    LoginOff,
     Quit,
 }
 
@@ -31,6 +35,8 @@ pub struct Indicator {
     pub detail: String,
     /// The name of the host this computer dials again on its own.
     pub saved: Option<String>,
+    /// Whether the login-screen service is on; `None` without the service.
+    pub login: Option<bool>,
     pub actions: Sender<Action>,
 }
 
@@ -111,6 +117,16 @@ impl ksni::Tray for Indicator {
         if let Some(name) = &self.saved {
             items.push(item(format!("Forget {name}"), !busy, || Action::Forget));
         }
+        let idle = matches!(self.state, State::Offline);
+        match self.login {
+            Some(false) => items.push(item("Allow at the login screen…".into(), idle, || {
+                Action::LoginOn
+            })),
+            Some(true) => items.push(item("Turn off at the login screen".into(), !busy, || {
+                Action::LoginOff
+            })),
+            None => {}
+        }
         items.push(item("Quit Keyboard Share".into(), !busy, || Action::Quit));
         items
     }
@@ -166,6 +182,7 @@ mod tests {
             detail: String::new(),
             guest: None,
             saved: None,
+            login: None,
             actions,
         };
         let mut seen = [
@@ -197,6 +214,7 @@ mod tests {
             guest: None,
             detail: "Disconnected".into(),
             saved: None,
+            login: None,
             actions,
         };
         assert!(!labels(&tray).iter().any(|l| l.starts_with("Reconnect")));
@@ -210,6 +228,12 @@ mod tests {
         let live = labels(&tray);
         assert!(live.contains(&"Disconnect".into()));
         assert!(!live.iter().any(|l| l.starts_with("Reconnect")));
+        assert!(!live.iter().any(|l| l.contains("login screen")));
+        tray.state = State::Offline;
+        tray.login = Some(false);
+        assert!(labels(&tray).contains(&"Allow at the login screen…".into()));
+        tray.login = Some(true);
+        assert!(labels(&tray).contains(&"Turn off at the login screen".into()));
     }
 
     #[test]
@@ -220,6 +244,7 @@ mod tests {
             guest: None,
             detail: String::new(),
             saved: None,
+            login: None,
             actions: tx,
         };
         let icons = [State::Offline, State::Standby, State::Active].map(|state| {

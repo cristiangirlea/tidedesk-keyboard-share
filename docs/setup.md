@@ -15,7 +15,7 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 |---|---|---|---|
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
-| Guest at the sign-in or login screen | Yes, Microsoft Store package | Not yet | Not yet |
+| Guest at the sign-in or login screen | Yes, Microsoft Store package | Yes, with a Windows host and the `.deb` | Not yet |
 | Reconnects on its own after a restart or update | With sign-in access on (Store package) | Yes, with a Windows host | Yes, with a Windows host |
 | Host before anyone signs in on it | No | No | No |
 
@@ -73,9 +73,20 @@ If you pair again later, for example to add the mouse, Settings says that the si
 
 After pairing with a Windows host, Keyboard Share remembers it. It starts when you sign in and connects to that host on its own, also after the host or this computer restarts. The icon's menu offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** for another one, and **Forget** the host. GNOME may ask once more to allow remote interaction after you sign in.
 
+### Use the host at the Ubuntu login screen (optional)
+
+This needs the `.deb` package and a Windows host. It works after a restart, before anyone signs in, and in every session after that.
+
+1. Click the Keyboard Share icon and choose **Allow at the login screen…**, then **Pair for the login screen**.
+2. Pair with the host as above and compare the codes.
+3. Ubuntu asks for an administrator password. It allows only this host, pinned by its certificate.
+4. From then on a system service (`tidedesk-keyboard-share-login`) connects to the host and types through a virtual keyboard and mouse. The app no longer connects on its own, and GNOME no longer asks to allow remote interaction.
+
+To revoke access, choose **Turn off at the login screen** and approve with the administrator password. The service stops and forgets the host; pair again to use the host after sign-in. On the host, **Forget** the old entry for this computer if it is still listed.
+
 > **Prompt for your AI assistant (Ubuntu guest)**
 >
-> I use TideDesk Keyboard Share as a guest on this Ubuntu computer. Without installing or changing anything yourself, check and tell me: whether the session is Wayland (`echo $XDG_SESSION_TYPE`), whether `tidedesk-keyboard-share` is installed and running, whether `zenity` and `xdg-desktop-portal` are installed, and whether a GNOME AppIndicator extension is enabled (`gnome-extensions list --enabled`). If something is missing, give me the commands to run myself.
+> I use TideDesk Keyboard Share as a guest on this Ubuntu computer. Without installing or changing anything yourself, check and tell me: whether the session is Wayland (`echo $XDG_SESSION_TYPE`), whether `tidedesk-keyboard-share` is installed and running, whether `zenity` and `xdg-desktop-portal` are installed, and whether a GNOME AppIndicator extension is enabled (`gnome-extensions list --enabled`), and, if I use the host at the login screen, the state and last 20 log lines of the service (`systemctl status tidedesk-keyboard-share-login` and `journalctl -u tidedesk-keyboard-share-login -n 20`). If something is missing, give me the commands to run myself.
 
 ## macOS guest or host
 

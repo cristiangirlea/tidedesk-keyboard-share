@@ -132,6 +132,17 @@ fn save_in(dir: &Path, saved: &Saved) -> Result<()> {
     Ok(())
 }
 
+/// The listeners a new pairing replaces: the same pinned guest, or the same
+/// computer at the same address under a new identity.
+fn replaced(listeners: &[Saved], new: &Saved) -> Vec<usize> {
+    listeners
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.dir == new.dir || l.name == new.name)
+        .map(|(i, _)| i)
+        .collect()
+}
+
 struct Running {
     updates: mpsc::Receiver<Notice>,
     events: mpsc::SyncSender<Input>,
@@ -201,9 +212,18 @@ impl App {
         {
             self.text(STATUS, &format!("Sign-in guest not saved: {e:#}"));
         }
-        if let Some(i) = self.listeners.iter().position(|l| l.saved.dir == saved.dir) {
-            self.listeners[i].stop();
-            self.listeners.remove(i);
+        let saved_list: Vec<_> = self.listeners.iter().map(|l| l.saved.clone()).collect();
+        for i in replaced(&saved_list, &saved).into_iter().rev() {
+            let mut old = self.listeners.remove(i);
+            old.stop();
+            // A guest paired again under a new identity, such as its login-screen
+            // service, replaces its old one; the old identity may no longer connect.
+            if old.saved.dir != saved.dir {
+                let _ = network::enrollment::forget(&old.saved.dir);
+                if let Some(file) = records().and_then(|d| old.saved.file(&d)) {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
         }
         self.listeners.push(Listener::new(saved));
     }
@@ -325,6 +345,22 @@ mod tests {
             elsewhere[1] = dir.to_owned();
             assert!(Saved::parse(&elsewhere, peers).is_err(), "{dir}");
         }
+    }
+    #[test]
+    fn a_guest_paired_again_replaces_its_old_listener() {
+        let peers = Path::new(PEERS);
+        let laptop = Saved::parse(&args(48372, "Laptop (192.168.1.30)"), peers).unwrap();
+        let mut desk = laptop.clone();
+        desk.dir = PathBuf::from(guest('b'));
+        desk.name = "Desk (192.168.1.31)".into();
+        let mut service = laptop.clone();
+        service.dir = PathBuf::from(guest('c'));
+        let all = [laptop.clone(), desk.clone()];
+        assert_eq!(replaced(&all, &laptop), [0], "same identity");
+        assert_eq!(replaced(&all, &service), [0], "same computer, new identity");
+        let mut stranger = service.clone();
+        stranger.name = "Other (192.168.1.40)".into();
+        assert!(replaced(&all, &stranger).is_empty());
     }
     #[test]
     fn listeners_prefer_the_saved_port_and_never_take_the_pairing_port() {

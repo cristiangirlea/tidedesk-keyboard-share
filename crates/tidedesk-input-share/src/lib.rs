@@ -511,6 +511,7 @@ trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 fn receive(
     mut s: quic::Wire,
+    offer: Option<&[u8]>,
     mode: Mode,
     tx: &Sender<Notice>,
     cancel: &Cancel,
@@ -533,7 +534,7 @@ fn receive(
     if s.numbered() {
         send(&mut s, &guest_numbers::local_id()?)?;
         if s.protocol().as_deref() == Some(b"tidedesk-input/8") {
-            saved_host::guest(&mut s, tx, mode)?;
+            saved_host::guest(&mut s, offer.context("No guest certificate")?, tx, mode)?;
         }
         let n = u32::from_be_bytes(read::<4>(&mut s)?);
         ensure!(n != 0, "Invalid guest number");
@@ -606,7 +607,23 @@ pub fn connect(
     cancel: &Cancel,
     out: &mut impl Output,
 ) -> Result<()> {
-    receive(quic::dial(p, cancel)?, mode, tx, cancel, out)
+    let offer = saved_host::offered_certificate().ok();
+    let wire = quic::dial(p, cancel, offer.is_some())?;
+    receive(wire, offer.as_deref(), mode, tx, cancel, out)
+}
+/// Like [connect], but offers `guest_cert` in the certificate swap, so that the
+/// holder of its key, such as a login-screen service, dials the host later.
+pub fn connect_as(
+    p: &Peer,
+    guest_cert: &[u8],
+    mode: Mode,
+    tx: &Sender<Notice>,
+    cancel: &Cancel,
+    out: &mut impl Output,
+) -> Result<()> {
+    saved_host::check_certificate(guest_cert)?;
+    let wire = quic::dial(p, cancel, true)?;
+    receive(wire, Some(guest_cert), mode, tx, cancel, out)
 }
 #[cfg(test)]
 fn send_inputs(

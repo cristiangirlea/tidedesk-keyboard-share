@@ -202,6 +202,64 @@ fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
     Ok(())
 }
 
+/// A login-screen service's certificate offered by the app is the one the host pins.
+#[test]
+fn connect_as_makes_the_host_pin_the_offered_certificate() -> Result<()> {
+    let service = rcgen::generate_simple_self_signed(vec!["keyboard.local".into()])?;
+    let service = service.cert.der().to_vec();
+    assert!(
+        connect_as(
+            &Peer {
+                name: "x".into(),
+                addr: "127.0.0.1:9".parse()?,
+                cert: vec![]
+            },
+            &[1, 2, 3],
+            Mode(3),
+            &mpsc::channel().0,
+            &Arc::new(AtomicBool::new(true)),
+            &mut Recorder::default()
+        )
+        .is_err(),
+        "an invalid certificate is refused"
+    );
+    let (listener, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
+    let p = Peer {
+        name: "Desk".into(),
+        addr: listener.local_addr()?,
+        cert,
+    };
+    let (tx, ui) = mpsc::channel();
+    let (tx2, ui2) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (c1, c2) = (cancel.clone(), cancel.clone());
+    let (_q, commands) = mpsc::sync_channel::<Input>(1);
+    let sx = thread::spawn(move || send_inputs(quic::accept(listener, &c2)?, &tx2, &c2, commands));
+    let offered = service.clone();
+    let rx = thread::spawn(move || {
+        connect_as(&p, &offered, Mode(1), &tx, &c1, &mut Recorder::default())
+    });
+    let (mut guest, mut host) = (false, None);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !(guest && host.is_some()) && Instant::now() < until {
+        for n in ui.try_iter().chain(ui2.try_iter()) {
+            match n {
+                Notice::Compare(_, _, ok) => ok.send(true)?,
+                Notice::LoginGuest(..) => guest = true,
+                Notice::LoginHost(dir, _, _) => host = Some(dir),
+                _ => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    cancel.store(true, Ordering::Release);
+    let _ = (sx.join(), rx.join());
+    ensure!(guest, "Guest got no host certificate");
+    let dir = host.context("Host pinned nothing")?;
+    ensure!(enrollment::peer(&dir)?.as_ref() == service.as_slice());
+    Ok(())
+}
+
 #[test]
 fn second_report_reaches_receiver_before_first_ack() -> Result<()> {
     use std::net::{TcpListener, TcpStream};
@@ -399,7 +457,7 @@ fn loopback_rtt() -> Result<()> {
         let _ = read::<1>(&mut s);
         Ok(())
     });
-    let mut s = quic::dial(&p, &cancel)?;
+    let mut s = quic::dial(&p, &cancel, false)?;
     let mut times = Vec::new();
     for i in 0..2100 {
         let start = Instant::now();
