@@ -152,12 +152,8 @@ fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
     store.save(&saved)?;
     let saved = store.load()?.context("Saved host missing")?;
 
-    let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?
-        .local_addr()?
-        .port();
-    let listen: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
-    let mut saved = saved;
-    saved.addr = listen;
+    // The host listens where the guest saved it.
+    let listen = saved.addr;
     let cancel = Arc::new(AtomicBool::new(false));
     let (q, events) = mpsc::sync_channel(4);
     q.send(Input::Key(30, true))?;
@@ -165,20 +161,25 @@ fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
     let (tx, _ui) = mpsc::channel();
     let records = Recorder::default();
     let mut out = records.clone();
-    thread::scope(|scope| -> Result<()> {
-        let host = scope.spawn(|| {
-            remembered::host(
-                listen,
-                &enrollment::identity(&dir)?,
-                &enrollment::peer(&dir)?,
-                mode,
-                &tx,
-                &cancel,
-                events,
-            )
-        });
-        thread::sleep(Duration::from_millis(200));
-        let _ = remembered::connect(
+    let host_cancel = cancel.clone();
+    let host = thread::spawn(move || -> Result<()> {
+        let (identity, peer) = (enrollment::identity(&dir)?, enrollment::peer(&dir)?);
+        // The pairing endpoint may still hold the port for a moment.
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match quic::server_endpoint(listen, remembered::server_config(&identity, &peer)?) {
+                Ok(endpoint) => {
+                    return remembered::serve_on(endpoint, &peer, mode, &host_cancel, events);
+                }
+                Err(e) if Instant::now() > until => return Err(e),
+                Err(_) => thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    });
+    // Dial until the host listens.
+    let until = Instant::now() + Duration::from_secs(10);
+    let connected = loop {
+        let r = remembered::connect(
             saved.addr,
             &saved_host::offered_identity()?,
             &CertificateDer::from(saved.cert.clone()),
@@ -187,13 +188,16 @@ fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
             &cancel,
             &mut out,
         );
-        cancel.store(true, Ordering::Release);
-        let _ = host.join();
-        Ok(())
-    })?;
+        if records.0.lock().unwrap().contains(&Input::Key(30, true)) || Instant::now() > until {
+            break r;
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    cancel.store(true, Ordering::Release);
+    let _ = host.join();
     ensure!(
         records.0.lock().unwrap().contains(&Input::Key(30, true)),
-        "Saved session carried no input"
+        "Saved session carried no input: {connected:?}"
     );
     Ok(())
 }

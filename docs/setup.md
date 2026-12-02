@@ -22,7 +22,8 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
-- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package). Other guests, including one paired with a Mac host, choose **Connect** again. Every guest keeps its guest number and shortcut.
+- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
+- A Windows host 0.3.11 keeps up to three guests that reconnect on their own. Forget one on the host before pairing a fourth.
 - A guest finds its host again at the address it was paired at. Reserve that address in your router.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
 - Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
@@ -66,8 +67,8 @@ If you pair again later, for example to add the mouse, Settings says that the si
 
 1. Install the `.deb` from the releases page: `sudo apt install ./tidedesk-keyboard-share_*.deb`.
 2. On GNOME, make sure the **AppIndicator** extension is enabled, so the Keyboard Share icon appears in the top bar.
-3. Start **TideDesk Keyboard Share**. Click its icon, choose **Connect**, keep **Keyboard and mouse**, choose **Search hosts**, select the host and choose **Pair**. If the search finds nothing, enter the host's local address when asked.
-4. GNOME asks whether Keyboard Share may control the desktop (**Allow remote interaction**). Allow it. It asks again on each connection.
+3. Start **TideDesk Keyboard Share**. Click its icon, choose **Pair with a host…**, keep **Keyboard and mouse**, choose **Search hosts**, select the host and choose **Pair**. If the search finds nothing, enter the host's local address when asked.
+4. GNOME asks whether Keyboard Share may control the desktop (**Allow remote interaction**). Allow it. Keyboard Share asks GNOME to remember the choice, so reconnecting does not ask again; where GNOME does not keep it, it asks once after each sign-in.
 5. Compare the codes and choose **Codes match**.
 
 After pairing with a Windows host, Keyboard Share remembers it. It starts when you sign in and connects to that host on its own, also after the host or this computer restarts. The icon's menu offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** for another one, and **Forget** the host. GNOME may ask once more to allow remote interaction after you sign in.
@@ -80,7 +81,7 @@ After pairing with a Windows host, Keyboard Share remembers it. It starts when y
 
 1. Install the `.pkg` for your Mac (Apple silicon or Intel) from the releases page and open **TideDesk Keyboard Share**.
 2. Allow it in **System Settings → Privacy & Security → Accessibility**. Without this permission, macOS ignores the keyboard and mouse it receives or shares.
-3. As a guest, choose **Receive on this Mac**, then pair with the host as above.
+3. As a guest, choose **Receive on this Mac**, then pair with the host as above. Later pairings start from **Pair with a host…** in the menu bar icon.
 4. As a host, choose **Share from this Mac**, then **Pair a computer**. Use **Control+Option+number** to switch and **F12** to return.
 5. Keep the Mac awake: in **System Settings → Energy**, turn on **Prevent automatic sleeping when the display is off**. A sleeping display is fine; a sleeping Mac cannot receive or share.
 
@@ -93,6 +94,6 @@ After pairing with a Windows host, Keyboard Share remembers it: it starts when y
 ## Troubleshooting
 
 - **The guest cannot find the host:** make the network private on the Windows host, or choose **Allow this LAN** there. Choose **Host a device** again, since visibility lasts two minutes.
-- **Input stops after the host restarted:** Ubuntu and Mac guests paired with a Windows host, and Windows guests with sign-in access turned on, come back on their own within seconds. Other guests need **Connect** again. A guest that keeps waiting may be looking for the host at an old address: pair again, and reserve the host's address in your router.
+- **Input stops after the host restarted:** Ubuntu and Mac guests paired with a Windows host, and Windows guests with sign-in access turned on, come back on their own within seconds. Other guests pair again. A guest that keeps waiting may be looking for the host at an old address: pair again, and reserve the host's address in your router.
 - **Keys go to the wrong computer:** **Ctrl+Alt+0** on a Windows host (F12 on a Mac host) always returns control to the host.
 - **The sign-in screen does not respond on a Windows guest:** wait about 20 seconds after it appears; the first connection after boot can take that long. The guest's `worker.log` (see the Windows guest prompt) says what happened.

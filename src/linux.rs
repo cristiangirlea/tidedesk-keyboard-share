@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tidedesk_input_share::{
-    self as share, Mode, Notice,
-    linux::LinuxOutput,
+    self as share, CertificateDer, Mode, Notice,
+    linux::{LinuxOutput, declined},
     remembered,
     saved_host::{GuestStore, SavedHost},
 };
@@ -53,6 +53,12 @@ pub fn run() -> Result<()> {
     // Autostart and a manual start must not both dial the saved host.
     let lock = std::fs::File::create(store.dir().join("app.lock"))?;
     if lock.try_lock().is_err() {
+        let _ = dialog()
+            .args([
+                "--info",
+                "--text=Keyboard Share is already running. Use its icon in the top bar.",
+            ])
+            .status();
         return Ok(());
     }
     let (sender, commands) = mpsc::channel();
@@ -223,15 +229,11 @@ fn watch(
                 shown = Some(routing);
             }
         }
-        if let Ok(action) = commands.try_recv() {
-            match action {
-                // Pairing dialogs are modal; only a live session can be left.
-                Action::Disconnect | Action::Quit | Action::Connect | Action::Forget if live => {
-                    return Ok(Some(action));
-                }
-                Action::Quit => return Ok(Some(action)),
-                _ => {}
-            }
+        // The menu disables what does not apply, also while a host is dialled.
+        match commands.try_recv() {
+            Ok(Action::Reconnect) | Err(mpsc::TryRecvError::Empty) => {}
+            Ok(action) => return Ok(Some(action)),
+            Err(mpsc::TryRecvError::Disconnected) => return Ok(Some(Action::Quit)),
         }
     }
     Ok(None)
@@ -361,6 +363,7 @@ fn pair_session(
                 Notice::LoginGuest(cert, addr, granted) => {
                     let host = SavedHost::new(cert, addr, granted, &peer.name)?;
                     store.save(&host)?;
+                    panel.update(|p| p.saved = Some(host.name.clone()));
                     if let Err(e) = autostart(true) {
                         eprintln!("Start at sign-in not set: {e:#}");
                     }
@@ -394,17 +397,26 @@ fn pair_session(
     })
 }
 
-fn token_file(store: &GuestStore) -> PathBuf {
-    store.dir().join("portal-token")
+/// One token per device choice: a grant for the keyboard alone does not cover the mouse.
+fn token_file(store: &GuestStore, mode: Mode) -> PathBuf {
+    store.dir().join(format!("portal-token-{}", mode.0))
 }
 
 /// Opens the desktop's input session, remembering the grant so a later start
 /// does not ask again where the desktop allows that.
 fn open_output(store: &GuestStore, mode: Mode) -> Result<LinuxOutput> {
-    let file = token_file(store);
+    let file = token_file(store, mode);
     let token = std::fs::read_to_string(&file).ok();
-    let token = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    let output = LinuxOutput::open_restoring(mode, token)?;
+    let mut token = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let output = match LinuxOutput::open_restoring(mode, token) {
+        // A grant the desktop no longer honours is asked for afresh, once.
+        Err(e) if token.is_some() && !declined(&e) => {
+            let _ = std::fs::remove_file(&file);
+            token = None;
+            LinuxOutput::open_restoring(mode, None)?
+        }
+        other => other?,
+    };
     if let Some(new) = output.restore_token()
         && Some(new) != token
     {
@@ -435,7 +447,7 @@ fn reconnect(
         Ok(id) => id,
         Err(e) => return Stop::Ended(Err(e)),
     };
-    let cert = host.cert.clone().into();
+    let cert: CertificateDer<'static> = host.cert.clone().into();
     let active = Arc::new(AtomicBool::new(false));
     let mut output: Option<RoutedOutput> = None;
     let mut delay = Duration::ZERO;
@@ -445,7 +457,10 @@ fn reconnect(
             p.guest = None;
             p.detail = format!("Connecting to {}…", host.name);
         });
+        let started = Instant::now();
+        let mut opened = Ok(());
         if output.as_ref().is_none_or(|o| o.failed) {
+            output = None;
             match open_output(store, host.mode) {
                 Ok(o) => {
                     output = Some(RoutedOutput {
@@ -455,36 +470,18 @@ fn reconnect(
                     })
                 }
                 // The person declined the desktop's question; asking in a loop would nag.
-                Err(e) => return Stop::Ended(Err(e.context("The desktop did not allow input"))),
+                Err(e) if declined(&e) => {
+                    return Stop::Ended(Err(e.context("The desktop did not allow input")));
+                }
+                // The desktop may not be ready yet just after sign-in.
+                Err(e) => opened = Err(e),
             }
         }
-        let out = output.as_mut().expect("output opened above");
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let started = Instant::now();
-        let (stop, result) = thread::scope(|scope| {
-            let worker = scope.spawn(|| {
-                remembered::connect(host.addr, &identity, &cert, host.mode, &tx, &cancel, out)
-            });
-            let stop = watch(
-                panel,
-                commands,
-                &worker,
-                &rx,
-                Session {
-                    active: &active,
-                    name: &host.name,
-                    mode: host.mode,
-                    guest: None,
-                },
-                &mut |_| Ok(true),
-            );
-            cancel.store(true, Ordering::Release);
-            let result = worker
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Connection worker stopped")));
-            (stop, result)
-        });
+        let (stop, result) = match (opened, output.as_mut()) {
+            (Ok(()), Some(out)) => session(panel, commands, host, &identity, &cert, &active, out),
+            (Err(e), _) => (Ok(None), Err(e)),
+            (Ok(()), None) => (Ok(None), Err(anyhow::anyhow!("No input session"))),
+        };
         match stop {
             Ok(Some(action)) => return Stop::User(action),
             Ok(None) => {}
@@ -512,9 +509,48 @@ fn reconnect(
     }
 }
 
+/// One dial of the saved host and, if it answers, the session that follows.
+fn session(
+    panel: &Handle<Indicator>,
+    commands: &mpsc::Receiver<Action>,
+    host: &SavedHost,
+    identity: &remembered::Identity,
+    cert: &CertificateDer<'static>,
+    active: &AtomicBool,
+    out: &mut RoutedOutput,
+) -> (Result<Option<Action>>, Result<()>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel();
+    thread::scope(|scope| {
+        let worker = scope
+            .spawn(|| remembered::connect(host.addr, identity, cert, host.mode, &tx, &cancel, out));
+        let stop = watch(
+            panel,
+            commands,
+            &worker,
+            &rx,
+            Session {
+                active,
+                name: &host.name,
+                mode: host.mode,
+                guest: None,
+            },
+            &mut |_| Ok(true),
+        );
+        cancel.store(true, Ordering::Release);
+        let result = worker
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Connection worker stopped")));
+        (stop, result)
+    })
+}
+
 fn forget(store: &GuestStore) -> Result<()> {
     store.forget()?;
-    let _ = std::fs::remove_file(token_file(store));
+    for mode in 1..=3 {
+        let _ = std::fs::remove_file(token_file(store, Mode(mode)));
+    }
+    let _ = std::fs::remove_file(store.dir().join("portal-token"));
     autostart(false)
 }
 

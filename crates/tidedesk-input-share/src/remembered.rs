@@ -62,6 +62,32 @@ pub fn host(
     )
 }
 
+#[cfg(test)]
+pub(crate) fn server_config(
+    identity: &Identity,
+    peer: &CertificateDer<'static>,
+) -> Result<ServerConfig> {
+    server(identity, peer)
+}
+#[cfg(test)]
+pub(crate) fn serve_on(
+    endpoint: quinn::Endpoint,
+    peer: &CertificateDer<'static>,
+    mode: Mode,
+    cancel: &Cancel,
+    events: Receiver<Input>,
+) -> Result<()> {
+    let (tx, _notices) = mpsc::channel();
+    serve(
+        quic::accept(endpoint, cancel)?,
+        peer,
+        mode,
+        &tx,
+        cancel,
+        events,
+    )
+}
+
 fn serve(
     mut wire: quic::Wire,
     peer: &CertificateDer<'static>,

@@ -24,7 +24,8 @@ use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+pub use rustls::pki_types::CertificateDer;
+use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use std::{
     collections::BTreeSet,
@@ -650,8 +651,10 @@ fn send_inputs_numbered(
         } else {
             None
         };
-        let id = login_cert.as_deref().unwrap_or(&id);
-        let n = guest_numbers::number_for(id, preferred)?;
+        let n = match login_cert.as_deref() {
+            Some(cert) => guest_numbers::number_moving(cert, &id, preferred)?,
+            None => guest_numbers::number_for(&id, preferred)?,
+        };
         send(&mut s, &n.to_be_bytes())?;
         tx.send(Notice::GuestNumber(n))?;
     }

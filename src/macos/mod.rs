@@ -1,5 +1,5 @@
 mod host;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
     ffi::{CStr, CString, c_char},
     path::PathBuf,
@@ -83,7 +83,7 @@ fn run() -> Result<()> {
     // A start at sign-in and a start from Finder must not both dial the saved host.
     let lock = std::fs::File::create(store.dir().join("app.lock"))?;
     if lock.try_lock().is_err() {
-        return Ok(());
+        bail!("Keyboard Share is already running. Use its icon in the menu bar.");
     }
     let mut saved = store.load().unwrap_or_else(|e| {
         eprintln!("Saved host ignored: {e:#}");
@@ -300,7 +300,8 @@ fn pair(store: &GuestStore, saved: &mut Option<SavedHost>) -> Result<i32> {
                 match host.and_then(|h| store.save(&h).map(|()| h)) {
                     Ok(h) => {
                         if let Err(e) = launch_agent(true) {
-                            eprintln!("Start at sign-in not set: {e:#}");
+                            let msg = format!("Keyboard Share will not start at sign-in: {e:#}");
+                            unsafe { tks_error(string(&msg).as_ptr()) };
                         }
                         *saved = Some(h);
                     }
@@ -450,6 +451,15 @@ fn launch_agent_plist(exe: &str) -> String {
     )
 }
 
+/// An app run from the installer's disk image or a quarantine copy has a path
+/// that is gone after a restart.
+fn ensure_lasting(exe: &str) -> Result<()> {
+    if exe.starts_with("/Volumes/") || exe.contains("/AppTranslocation/") {
+        bail!("move TideDesk Keyboard Share to Applications and open it from there");
+    }
+    Ok(())
+}
+
 fn launch_agent(on: bool) -> Result<()> {
     let file = launch_agent_file()?;
     if !on {
@@ -459,6 +469,7 @@ fn launch_agent(on: bool) -> Result<()> {
         };
     }
     let exe = std::env::current_exe()?;
+    ensure_lasting(&exe.to_string_lossy())?;
     std::fs::create_dir_all(file.parent().context("Invalid launch agent folder")?)?;
     std::fs::write(&file, launch_agent_plist(&exe.to_string_lossy()))?;
     Ok(())
@@ -483,5 +494,17 @@ mod tests {
             "<string>/Applications/A &amp; &lt;B&gt;.app/Contents/MacOS/X</string><string>--reconnect</string>"
         ));
         assert!(plist.contains("<key>RunAtLoad</key><true/>"));
+    }
+
+    #[test]
+    fn launch_agent_refuses_paths_that_do_not_last() {
+        assert!(
+            ensure_lasting("/Applications/TideDesk Keyboard Share.app/Contents/MacOS/X").is_ok()
+        );
+        assert!(
+            ensure_lasting("/Volumes/TideDesk/TideDesk Keyboard Share.app/Contents/MacOS/X")
+                .is_err()
+        );
+        assert!(ensure_lasting("/private/var/folders/x/AppTranslocation/ABC/d/App.app/X").is_err());
     }
 }

@@ -69,6 +69,17 @@ impl LinuxOutput {
     }
 }
 
+/// Whether opening failed because the person declined the desktop's question.
+pub fn declined(e: &anyhow::Error) -> bool {
+    use ashpd::desktop::ResponseError;
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<ashpd::Error>(),
+            Some(ashpd::Error::Response(ResponseError::Cancelled))
+        )
+    })
+}
+
 impl LinuxOutput {
     /// The token that lets the next [open_restoring] skip the desktop's question.
     pub fn restore_token(&self) -> Option<&str> {
@@ -159,5 +170,22 @@ impl Output for LinuxOutput {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_cancelled_question_counts_as_declined() {
+        use ashpd::desktop::ResponseError;
+        let cancelled = anyhow::Error::from(ashpd::Error::Response(ResponseError::Cancelled));
+        assert!(declined(&cancelled.context("Opening")));
+        let other = anyhow::Error::from(ashpd::Error::Response(ResponseError::Other));
+        assert!(!declined(&other));
+        assert!(!declined(&anyhow::anyhow!(
+            "Desktop did not grant the selected devices"
+        )));
     }
 }
