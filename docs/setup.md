@@ -9,20 +9,21 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 - A reserved address for the host in your router keeps saved connections working when the router restarts.
 - Pairing shows the same three groups of four letters or digits on both screens. Approve only when they match.
 
-## What works where (0.3.11 for Windows, 0.3.10 for Ubuntu and macOS)
+## What works where (0.3.11 for Windows, 0.3.12 for Ubuntu and macOS)
 
 | | Windows | Ubuntu (Wayland) | macOS |
 |---|---|---|---|
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
 | Guest at the sign-in or login screen | Yes, Microsoft Store package | Not yet | Not yet |
-| Reconnects on its own after a restart or update | With sign-in access on (Store package) | Not yet: choose Connect again | Not yet: choose Connect again |
+| Reconnects on its own after a restart or update | With sign-in access on (Store package) | Yes, with a Windows host | Yes, with a Windows host |
 | Host before anyone signs in on it | No | No | No |
 
 Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
-- Guests reconnect on their own only when they are Windows guests with sign-in access turned on (Microsoft Store package). Other guests, including a Windows guest without sign-in access, choose **Connect** again after the host or the guest restarts. They keep their guest number and shortcut.
+- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package). Other guests, including one paired with a Mac host, choose **Connect** again. Every guest keeps its guest number and shortcut.
+- A guest finds its host again at the address it was paired at. Reserve that address in your router.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
 - Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
 
@@ -69,7 +70,7 @@ If you pair again later, for example to add the mouse, Settings says that the si
 4. GNOME asks whether Keyboard Share may control the desktop (**Allow remote interaction**). Allow it. It asks again on each connection.
 5. Compare the codes and choose **Codes match**.
 
-After the host or this computer restarts, choose **Connect** again.
+After pairing with a Windows host, Keyboard Share remembers it. It starts when you sign in and connects to that host on its own, also after the host or this computer restarts. The icon's menu offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** for another one, and **Forget** the host. GNOME may ask once more to allow remote interaction after you sign in.
 
 > **Prompt for your AI assistant (Ubuntu guest)**
 >
@@ -83,7 +84,7 @@ After the host or this computer restarts, choose **Connect** again.
 4. As a host, choose **Share from this Mac**, then **Pair a computer**. Use **Control+Option+number** to switch and **F12** to return.
 5. Keep the Mac awake: in **System Settings → Energy**, turn on **Prevent automatic sleeping when the display is off**. A sleeping display is fine; a sleeping Mac cannot receive or share.
 
-After the host or this Mac restarts, connect again. Keyboard Share does not work at the Mac login window or at the locked screen's password prompt.
+After pairing with a Windows host, Keyboard Share remembers it: it starts when you sign in and connects on its own, also after the host or this Mac restarts. The menu bar icon offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** and **Forget** the host. Keyboard Share does not work at the Mac login window or at the locked screen's password prompt.
 
 > **Prompt for your AI assistant (macOS)**
 >
@@ -92,6 +93,6 @@ After the host or this Mac restarts, connect again. Keyboard Share does not work
 ## Troubleshooting
 
 - **The guest cannot find the host:** make the network private on the Windows host, or choose **Allow this LAN** there. Choose **Host a device** again, since visibility lasts two minutes.
-- **Input stops after the host restarted:** Windows guests with sign-in access turned on come back on their own within seconds. Other guests need **Connect** again.
+- **Input stops after the host restarted:** Ubuntu and Mac guests paired with a Windows host, and Windows guests with sign-in access turned on, come back on their own within seconds. Other guests need **Connect** again. A guest that keeps waiting may be looking for the host at an old address: pair again, and reserve the host's address in your router.
 - **Keys go to the wrong computer:** **Ctrl+Alt+0** on a Windows host (F12 on a Mac host) always returns control to the host.
 - **The sign-in screen does not respond on a Windows guest:** wait about 20 seconds after it appears; the first connection after boot can take that long. The guest's `worker.log` (see the Windows guest prompt) says what happened.

@@ -7,13 +7,21 @@ use std::sync::mpsc::Sender;
 pub enum State {
     Offline,
     Pairing,
+    /// Dialling the saved host, or waiting to dial it again.
+    Reconnecting,
     Standby,
     Active,
 }
 
 pub enum Action {
+    /// Pair with a host.
     Connect,
+    /// Leave the session, or stop dialling the saved host.
     Disconnect,
+    /// Dial the saved host now.
+    Reconnect,
+    /// Remove the saved host from this computer.
+    Forget,
     Quit,
 }
 
@@ -21,6 +29,8 @@ pub struct Indicator {
     pub state: State,
     pub guest: Option<usize>,
     pub detail: String,
+    /// The name of the host this computer dials again on its own.
+    pub saved: Option<String>,
     pub actions: Sender<Action>,
 }
 
@@ -60,42 +70,49 @@ impl ksni::Tray for Indicator {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let connected = matches!(self.state, State::Standby | State::Active);
-        vec![
+        let item = |label: String, enabled: bool, action: fn() -> Action| -> MenuItem<Self> {
+            StandardItem {
+                label,
+                enabled,
+                activate: Box::new(move |panel: &mut Self| {
+                    let _ = panel.actions.send(action());
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        let busy = self.state == State::Pairing;
+        let mut items = vec![
             StandardItem {
                 label: self.detail.clone(),
                 enabled: false,
                 ..Default::default()
             }
             .into(),
-            StandardItem {
-                label: if connected {
-                    "Disconnect"
-                } else {
-                    "Connect to a host…"
+        ];
+        match self.state {
+            State::Standby | State::Active => {
+                items.push(item("Disconnect".into(), true, || Action::Disconnect))
+            }
+            State::Reconnecting => items.push(item("Stop reconnecting".into(), true, || {
+                Action::Disconnect
+            })),
+            State::Offline | State::Pairing => {
+                if let Some(name) = &self.saved {
+                    items.push(item(format!("Reconnect to {name}"), !busy, || {
+                        Action::Reconnect
+                    }));
                 }
-                .into(),
-                enabled: self.state != State::Pairing,
-                activate: Box::new(move |panel: &mut Self| {
-                    let _ = panel.actions.send(if connected {
-                        Action::Disconnect
-                    } else {
-                        Action::Connect
-                    });
-                }),
-                ..Default::default()
             }
-            .into(),
-            StandardItem {
-                label: "Quit Keyboard Share".into(),
-                enabled: self.state != State::Pairing,
-                activate: Box::new(|panel: &mut Self| {
-                    let _ = panel.actions.send(Action::Quit);
-                }),
-                ..Default::default()
-            }
-            .into(),
-        ]
+        }
+        items.push(item("Pair with a host…".into(), !busy, || {
+            Action::Connect
+        }));
+        if let Some(name) = &self.saved {
+            items.push(item(format!("Forget {name}"), !busy, || Action::Forget));
+        }
+        items.push(item("Quit Keyboard Share".into(), !busy, || Action::Quit));
+        items
     }
 }
 
@@ -104,11 +121,11 @@ fn panel_icon(size: i32, art: &[u8], state: State, guest: Option<usize>) -> ksni
     let center = size as f32 * 0.81;
     let radius = size as f32 * 0.145;
     let color = match state {
-        State::Offline | State::Pairing => [255, 167, 179, 193],
+        State::Offline | State::Pairing | State::Reconnecting => [255, 167, 179, 193],
         State::Standby => [255, 255, 195, 76],
         State::Active => [255, 78, 237, 158],
     };
-    for (index, pixel) in data.chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as i32 % size) as f32 + 0.5 - center;
         let y = (index as i32 / size) as f32 + 0.5 - center;
         let d = x.hypot(y);
@@ -116,7 +133,7 @@ fn panel_icon(size: i32, art: &[u8], state: State, guest: Option<usize>) -> ksni
             continue;
         }
         let filled = match state {
-            State::Offline | State::Pairing => d >= radius * 0.49,
+            State::Offline | State::Pairing | State::Reconnecting => d >= radius * 0.49,
             State::Standby => x >= 0.0 || d >= radius * 0.52,
             State::Active => true,
         };
@@ -148,6 +165,7 @@ mod tests {
             state: State::Active,
             detail: String::new(),
             guest: None,
+            saved: None,
             actions,
         };
         let mut seen = [
@@ -161,6 +179,39 @@ mod tests {
             }
         }
     }
+    fn labels(tray: &Indicator) -> Vec<String> {
+        ksni::Tray::menu(tray)
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Standard(s) => Some(s.label),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_saved_host_can_be_reconnected_stopped_and_forgotten() {
+        let (actions, _) = std::sync::mpsc::channel();
+        let mut tray = Indicator {
+            state: State::Offline,
+            guest: None,
+            detail: "Disconnected".into(),
+            saved: None,
+            actions,
+        };
+        assert!(!labels(&tray).iter().any(|l| l.starts_with("Reconnect")));
+        tray.saved = Some("DESK".into());
+        let offline = labels(&tray);
+        assert!(offline.contains(&"Reconnect to DESK".into()));
+        assert!(offline.contains(&"Forget DESK".into()));
+        tray.state = State::Reconnecting;
+        assert!(labels(&tray).contains(&"Stop reconnecting".into()));
+        tray.state = State::Active;
+        let live = labels(&tray);
+        assert!(live.contains(&"Disconnect".into()));
+        assert!(!live.iter().any(|l| l.starts_with("Reconnect")));
+    }
+
     #[test]
     fn each_state_keeps_the_keyboard_and_mouse_and_changes_its_badge() {
         let (tx, _) = std::sync::mpsc::channel();
@@ -168,6 +219,7 @@ mod tests {
             state: State::Offline,
             guest: None,
             detail: String::new(),
+            saved: None,
             actions: tx,
         };
         let icons = [State::Offline, State::Standby, State::Active].map(|state| {

@@ -56,7 +56,6 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
     ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
     r.send(approve_both)?;
     if approve_both {
-        #[cfg(windows)]
         {
             let Notice::LoginGuest(host_cert, _, granted) = ui.recv_timeout(IO)? else {
                 bail!("Guest did not receive the authenticated host identity")
@@ -69,7 +68,7 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
                 "Saved permissions differ"
             );
             ensure!(enrollment::identity(&dir)?.certificate.as_ref() == host_cert);
-            ensure!(enrollment::peer(&dir)?.as_ref() == login_pair::guest_certificate()?);
+            ensure!(enrollment::peer(&dir)?.as_ref() == saved_host::offered_certificate()?);
         }
         let Notice::GuestNumber(n) = ui.recv_timeout(IO)? else {
             bail!("Missing receiver number")
@@ -107,6 +106,96 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
 }
 fn session(mode: Mode, approve_both: bool) -> Result<Vec<Input>> {
     session_with_events(mode, approve_both, &[])
+}
+
+/// Pairing hands the guest what it needs to dial the host again, and the host the
+/// pinned guest its listener accepts; the saved session then carries input.
+#[test]
+fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
+    let (listener, cert) = quic::listener((Ipv4Addr::LOCALHOST, 0).into())?;
+    let p = Peer {
+        name: "Desk".into(),
+        addr: listener.local_addr()?,
+        cert,
+    };
+    let (tx, ui) = mpsc::channel();
+    let (tx2, ui2) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (c1, c2) = (cancel.clone(), cancel.clone());
+    let (_q, commands) = mpsc::sync_channel::<Input>(1);
+    let sx = thread::spawn(move || send_inputs(quic::accept(listener, &c2)?, &tx2, &c2, commands));
+    let rx = thread::spawn(move || connect(&p, Mode(3), &tx, &c1, &mut Recorder::default()));
+    let (mut saved, mut pinned) = (None, None);
+    while saved.is_none() || pinned.is_none() {
+        match ui.recv_timeout(IO).or_else(|_| ui2.recv_timeout(IO))? {
+            Notice::Compare(_, _, ok) => ok.send(true)?,
+            Notice::LoginGuest(cert, addr, mode) => {
+                saved = Some(saved_host::SavedHost::new(cert, addr, mode, "Desk")?)
+            }
+            Notice::LoginHost(dir, _, mode) => pinned = Some((dir, mode)),
+            _ => {}
+        }
+        while let Ok(n) = ui2.try_recv() {
+            match n {
+                Notice::Compare(_, _, ok) => ok.send(true)?,
+                Notice::LoginHost(dir, _, mode) => pinned = Some((dir, mode)),
+                _ => {}
+            }
+        }
+    }
+    cancel.store(true, Ordering::Release);
+    let _ = (sx.join(), rx.join());
+    let (saved, (dir, mode)) = (saved.unwrap(), pinned.unwrap());
+    ensure!(saved.mode == mode, "Saved permissions differ");
+    let folder = tempfile::tempdir()?;
+    let store = saved_host::GuestStore::at(folder.path())?;
+    store.save(&saved)?;
+    let saved = store.load()?.context("Saved host missing")?;
+
+    let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port();
+    let listen: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+    let mut saved = saved;
+    saved.addr = listen;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (q, events) = mpsc::sync_channel(4);
+    q.send(Input::Key(30, true))?;
+    drop(q);
+    let (tx, _ui) = mpsc::channel();
+    let records = Recorder::default();
+    let mut out = records.clone();
+    thread::scope(|scope| -> Result<()> {
+        let host = scope.spawn(|| {
+            remembered::host(
+                listen,
+                &enrollment::identity(&dir)?,
+                &enrollment::peer(&dir)?,
+                mode,
+                &tx,
+                &cancel,
+                events,
+            )
+        });
+        thread::sleep(Duration::from_millis(200));
+        let _ = remembered::connect(
+            saved.addr,
+            &saved_host::offered_identity()?,
+            &CertificateDer::from(saved.cert.clone()),
+            saved.mode,
+            &tx,
+            &cancel,
+            &mut out,
+        );
+        cancel.store(true, Ordering::Release);
+        let _ = host.join();
+        Ok(())
+    })?;
+    ensure!(
+        records.0.lock().unwrap().contains(&Input::Key(30, true)),
+        "Saved session carried no input"
+    );
+    Ok(())
 }
 
 #[test]

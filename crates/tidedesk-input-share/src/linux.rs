@@ -2,7 +2,7 @@
 use super::{Input, Mode, Output};
 use anyhow::{Result, ensure};
 use ashpd::desktop::{
-    Session,
+    PersistMode, Session,
     remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions},
 };
 use tokio::runtime::{Builder, Runtime};
@@ -12,17 +12,23 @@ pub struct LinuxOutput {
     session: Session<RemoteDesktop>,
     runtime: Runtime,
     wheel_remainder: i32,
+    restore_token: Option<String>,
 }
 
 impl LinuxOutput {
     /// Opens the system chooser for exactly the device types selected by the user.
     pub fn open(mode: Mode) -> Result<Self> {
+        Self::open_restoring(mode, None)
+    }
+    /// Like [open], but asks the desktop to remember the choice. A desktop that
+    /// honours `token` from an earlier grant starts without asking again.
+    pub fn open_restoring(mode: Mode, token: Option<&str>) -> Result<Self> {
         ensure!((1..=3).contains(&mode.0), "Select a keyboard or mouse");
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()?;
-        let (portal, session) = runtime.block_on(async {
+        let (portal, session, restore_token) = runtime.block_on(async {
             let portal = RemoteDesktop::new().await?;
             let session = portal.create_session(Default::default()).await?;
             let mut devices = DeviceType::empty();
@@ -35,7 +41,10 @@ impl LinuxOutput {
             portal
                 .select_devices(
                     &session,
-                    SelectDevicesOptions::default().set_devices(devices),
+                    SelectDevicesOptions::default()
+                        .set_devices(devices)
+                        .set_persist_mode(PersistMode::ExplicitlyRevoked)
+                        .set_restore_token(token),
                 )
                 .await?
                 .response()?;
@@ -47,14 +56,23 @@ impl LinuxOutput {
                 grant.devices().contains(devices),
                 "Desktop did not grant the selected devices"
             );
-            Ok::<_, anyhow::Error>((portal, session))
+            let restore = grant.restore_token().map(str::to_owned);
+            Ok::<_, anyhow::Error>((portal, session, restore))
         })?;
         Ok(Self {
             portal,
             session,
             runtime,
             wheel_remainder: 0,
+            restore_token,
         })
+    }
+}
+
+impl LinuxOutput {
+    /// The token that lets the next [open_restoring] skip the desktop's question.
+    pub fn restore_token(&self) -> Option<&str> {
+        self.restore_token.as_deref()
     }
 }
 

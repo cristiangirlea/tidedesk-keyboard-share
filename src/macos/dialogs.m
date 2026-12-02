@@ -62,15 +62,18 @@ static void addCommand(NSMenu *menu, NSString *label, NSInteger tag) {
     item.tag = tag;
     item.target = receiverMenu;
 }
-void tks_status(const char *message, int state, int guest) {
+// state: 0 disconnected, 1 standby, 2 receiving, 3 waiting to reconnect.
+// saved: the name of the host this Mac dials again, or an empty string.
+void tks_status(const char *message, int state, int guest, const char *saved) {
     @autoreleasepool {
         if (!receiverMenu) {
             receiverMenu = [TKSReceiverMenu new];
             receiverItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
         }
         NSString *status = text(message);
-        NSArray *symbols = @[@"circle.dashed", @"pause.circle", @"keyboard"];
-        NSArray *fallback = @[@"○", @"Ⅱ", @"⌨"];
+        NSString *host = text(saved);
+        NSArray *symbols = @[@"circle.dashed", @"pause.circle", @"keyboard", @"arrow.clockwise.circle"];
+        NSArray *fallback = @[@"○", @"Ⅱ", @"⌨", @"↻"];
         NSStatusBarButton *button = receiverItem.button;
         button.image = [NSImage imageWithSystemSymbolName:symbols[state] accessibilityDescription:status];
         button.imagePosition = NSImageLeading;
@@ -81,7 +84,12 @@ void tks_status(const char *message, int state, int guest) {
         [menu addItemWithTitle:status action:nil keyEquivalent:@""];
         [menu addItem:NSMenuItem.separatorItem];
         if (state == 0) {
-            addCommand(menu, @"Connect…", 1);
+            if (host.length) addCommand(menu, [@"Reconnect to " stringByAppendingString:host], 5);
+            addCommand(menu, @"Pair with a host…", 1);
+            if (host.length) addCommand(menu, [@"Forget " stringByAppendingString:host], 4);
+            addCommand(menu, @"Quit", 2);
+        } else if (state == 3) {
+            addCommand(menu, @"Stop reconnecting", 3);
             addCommand(menu, @"Quit", 2);
         } else {
             addCommand(menu, @"Disconnect", 3);

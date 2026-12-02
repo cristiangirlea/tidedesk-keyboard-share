@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- Ubuntu and Mac guests paired with a Windows host remember it and reconnect on their own after the host or the guest restarts or updates. Keyboard Share starts with the guest at sign-in, and its menu offers Stop reconnecting, Reconnect, Pair with a host and Forget.
+- On Ubuntu, Keyboard Share keeps the desktop's permission to control input across reconnects, and asks GNOME to remember it for the next sign-in.
+
 ## [0.3.11-preview.1] - 2026-12-01
 
 Windows release. Ubuntu and macOS stay at 0.3.10 and pair with it.
