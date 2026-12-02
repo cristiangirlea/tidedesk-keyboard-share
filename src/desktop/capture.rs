@@ -46,6 +46,16 @@ pub(super) struct Shortcuts {
     worker: Option<thread::JoinHandle<()>>,
 }
 pub(super) const SHORTCUT: u32 = WM_APP + 44;
+// Shortcut keys held down, shared by both hooks so a repeat after a switch, or a
+// release seen without Ctrl+Alt, never acts twice or blocks the next press.
+static HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// A release always clears the key; a press returns true only the first time.
+fn shortcut_press(vk: u32, down: bool) -> bool {
+    let mut held = HELD.load(Ordering::Acquire);
+    let first = settings::first_press(&mut held, settings::shortcut_bit(vk), down);
+    HELD.store(held, Ordering::Release);
+    first
+}
 static TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 impl Shortcuts {
     pub(super) fn install(window: HWND) -> Option<Self> {
@@ -93,16 +103,15 @@ unsafe extern "system" fn shortcut(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     | (held(VK_RCONTROL) as u8) << 1
                     | (held(VK_LMENU) as u8) << 2
                     | (held(VK_RMENU) as u8) << 3;
+                let down = k.flags & LLKHF_UP == 0;
+                if !down {
+                    shortcut_press(k.vkCode, false);
+                }
                 if settings::ctrl_alt(modifiers) {
-                    // Only this hook thread touches the held keys.
-                    static HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-                    let mut held = HELD.load(Ordering::Relaxed);
-                    let bit = settings::shortcut_bit(k.vkCode);
-                    if settings::first_press(&mut held, bit, k.flags & LLKHF_UP == 0) {
+                    if down && shortcut_press(k.vkCode, true) {
                         let window = TARGET.load(Ordering::Acquire) as HWND;
                         PostMessageW(window, SHORTCUT, k.vkCode as usize, 0);
                     }
-                    HELD.store(held, Ordering::Relaxed);
                     return 1;
                 }
             }
@@ -116,7 +125,6 @@ pub(super) struct Hooks {
     origin: POINT,
     anchor: POINT,
     modifiers: u8,
-    held: u8,
 }
 impl Hooks {
     pub(super) fn install(mode: Mode) -> Result<Self> {
@@ -127,7 +135,6 @@ impl Hooks {
                 origin: zeroed(),
                 anchor: zeroed(),
                 modifiers: 0,
-                held: 0,
             };
             let module = GetModuleHandleW(null());
             h.keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
@@ -209,12 +216,12 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     h.modifiers &= !bit;
                 }
                 let ctrl_alt = settings::ctrl_alt(h.modifiers);
-                // Key repeat of a held shortcut acts only once.
-                let first =
-                    settings::first_press(&mut h.held, settings::shortcut_bit(k.vkCode), down);
+                if !down {
+                    shortcut_press(k.vkCode, false);
+                }
                 // Ctrl+Alt+0 is this PC, beside Ctrl+Alt+1-9 for the guests.
                 if ctrl_alt && k.vkCode == settings::VK_0 {
-                    if first {
+                    if down && shortcut_press(k.vkCode, true) {
                         a.local();
                     }
                     return true;
@@ -230,7 +237,7 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return true;
                 }
                 if ctrl_alt && k.vkCode == settings::VK_M {
-                    if first {
+                    if down && shortcut_press(k.vkCode, true) {
                         a.toggle_mouse();
                     }
                     return true;

@@ -93,10 +93,8 @@ fn start_host_app() {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return;
     };
-    let saved = std::path::Path::new(&local)
-        .join("TideDesk Keyboard Share")
-        .join("enrolled-host");
-    if saved.is_file()
+    let app = std::path::Path::new(&local).join("TideDesk Keyboard Share");
+    if login_pair::hosts_sign_in_guests(&app)
         && let Ok(exe) = std::env::current_exe()
     {
         let _ = Command::new(exe.with_file_name("TideDeskKeyboardShare.exe"))

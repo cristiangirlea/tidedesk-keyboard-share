@@ -421,6 +421,24 @@ fn usbip_service_after_worker() {
 
 #[cfg(windows)]
 #[test]
+fn host_starts_at_sign_in_only_with_sign_in_guests() {
+    use login_pair::hosts_sign_in_guests;
+    let app = tempfile::tempdir().unwrap();
+    assert!(!hosts_sign_in_guests(app.path()));
+    std::fs::create_dir(app.path().join("Sign-in guests")).unwrap();
+    assert!(!hosts_sign_in_guests(app.path()), "empty folder");
+    std::fs::write(app.path().join("Sign-in guests").join("ab"), "record").unwrap();
+    assert!(hosts_sign_in_guests(app.path()), "migrated record");
+    let old = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("enrolled-host"), "record").unwrap();
+    assert!(
+        hosts_sign_in_guests(old.path()),
+        "record of an earlier version"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn usbip_worker_retry_backoff() {
     use login_pair::retry_delay;
     use std::time::Duration;

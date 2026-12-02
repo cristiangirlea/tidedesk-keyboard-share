@@ -1,6 +1,6 @@
 # Setting up Keyboard Share
 
-Keyboard Share sends one computer's keyboard and mouse (the **host**) to other computers on the same local network (the **guests**). This guide covers every system: what to install, which permissions to allow, and what does not work yet. Each section ends with a prompt you can paste into an AI coding assistant, such as Claude Code or Codex, to have it check the setup with you.
+Keyboard Share sends one computer's keyboard and mouse (the **host**) to other computers on the same local network (the **guests**). This guide covers every system: what to install, which permissions to allow, and what does not work yet. Each section ends with a prompt you can paste into an AI coding assistant to have it check the setup with you.
 
 ## Before you start
 
@@ -16,13 +16,13 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
 | Guest at the sign-in or login screen | Yes, Microsoft Store package | Not yet | Not yet |
-| Reconnects on its own after a restart or update | Yes | Not yet: choose Connect again | Not yet: choose Connect again |
+| Reconnects on its own after a restart or update | With sign-in access on (Store package) | Not yet: choose Connect again | Not yet: choose Connect again |
 | Host before anyone signs in on it | No | No | No |
 
 Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
-- Ubuntu and Mac guests must reconnect by hand after the host or the guest restarts. They keep their guest number and shortcut.
+- Guests reconnect on their own only when they are Windows guests with sign-in access turned on (Microsoft Store package). Other guests, including a Windows guest without sign-in access, choose **Connect** again after the host or the guest restarts. They keep their guest number and shortcut.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
 - Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
 
@@ -52,7 +52,7 @@ This needs the **Microsoft Store package** on the guest. It works after a restar
 
 1. In the guest's **Settings**, tick **Allow paired host at Windows sign-in** and choose **Apply sign-in setting**.
 2. The first time, Keyboard Share offers the free **USBip-win2** driver it includes. Install it and restart if the installer asks, then choose **Apply** again.
-3. Approve the confirmation, which shows the host's fingerprint, and the administrator prompt.
+3. Approve the confirmations: the app shows the host's fingerprint, Windows asks for administrator approval, and the sign-in service shows the fingerprint once more.
 4. After a restart, press the guest's shortcut on the host at the sign-in screen and type the password. **Ctrl+Alt+0** brings control back.
 
 If you pair again later, for example to add the mouse, Settings says that the sign-in setting is out of date. Choose **Apply sign-in setting** once more. To revoke access, untick the box and choose **Apply**.
@@ -92,6 +92,6 @@ After the host or this Mac restarts, connect again. Keyboard Share does not work
 ## Troubleshooting
 
 - **The guest cannot find the host:** make the network private on the Windows host, or choose **Allow this LAN** there. Choose **Host a device** again, since visibility lasts two minutes.
-- **Input stops after the host restarted:** Windows guests come back on their own within seconds. Ubuntu and Mac guests need **Connect** again.
+- **Input stops after the host restarted:** Windows guests with sign-in access turned on come back on their own within seconds. Other guests need **Connect** again.
 - **Keys go to the wrong computer:** **Ctrl+Alt+0** on a Windows host (F12 on a Mac host) always returns control to the host.
 - **The sign-in screen does not respond on a Windows guest:** wait about 20 seconds after it appears; the first connection after boot can take that long. The guest's `worker.log` (see the Windows guest prompt) says what happened.

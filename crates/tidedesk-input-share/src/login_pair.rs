@@ -235,6 +235,14 @@ pub fn enable_usbip_controllers() -> Result<()> {
     Ok(())
 }
 
+/// Whether this computer hosts a guest that dials it on its own: a saved listener
+/// in the app's folder, or the single record an earlier version kept.
+pub fn hosts_sign_in_guests(app_dir: &std::path::Path) -> bool {
+    app_dir.join("enrolled-host").is_file()
+        || fs::read_dir(app_dir.join("Sign-in guests"))
+            .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| e.path().is_file())))
+}
+
 pub fn guest_certificate() -> Result<Vec<u8>> {
     #[cfg(test)]
     let bytes = enrollment::identity(test_dir())?.certificate.to_vec();
