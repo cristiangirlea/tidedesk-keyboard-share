@@ -1,6 +1,8 @@
 #!/bin/sh
 # Build the Rust receiver on Ubuntu for the current Debian architecture.
 set -eu
+# Files written below land under /usr as root's; never group- or world-writable.
+umask 022
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
