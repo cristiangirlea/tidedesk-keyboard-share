@@ -191,6 +191,14 @@ mod tests {
             events(Input::Button(1, true), &mut w)[0],
             (EV_KEY, 0x111, 1)
         );
+        assert_eq!(
+            events(Input::Button(0, true), &mut w)[0],
+            (EV_KEY, 0x110, 1)
+        );
+        assert_eq!(
+            events(Input::Button(2, false), &mut w)[0],
+            (EV_KEY, 0x112, 0)
+        );
         assert!(events(Input::Button(3, true), &mut w).is_empty());
         assert_eq!(
             events(Input::Move(5, 0), &mut w),

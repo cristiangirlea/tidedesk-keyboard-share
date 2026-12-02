@@ -111,7 +111,9 @@ impl ksni::Tray for Indicator {
                 }
             }
         }
-        items.push(item("Pair with a host…".into(), !busy, || {
+        // While the login-screen service is on, a new pairing would take its place.
+        let can_pair = !busy && self.login != Some(true);
+        items.push(item("Pair with a host…".into(), can_pair, || {
             Action::Connect
         }));
         if let Some(name) = &self.saved {
@@ -197,10 +199,13 @@ mod tests {
         }
     }
     fn labels(tray: &Indicator) -> Vec<String> {
+        enabled(tray).into_iter().map(|(label, _)| label).collect()
+    }
+    fn enabled(tray: &Indicator) -> Vec<(String, bool)> {
         ksni::Tray::menu(tray)
             .into_iter()
             .filter_map(|item| match item {
-                MenuItem::Standard(s) => Some(s.label),
+                MenuItem::Standard(s) => Some((s.label, s.enabled)),
                 _ => None,
             })
             .collect()
@@ -233,7 +238,15 @@ mod tests {
         tray.login = Some(false);
         assert!(labels(&tray).contains(&"Allow at the login screen…".into()));
         tray.login = Some(true);
-        assert!(labels(&tray).contains(&"Turn off at the login screen".into()));
+        let on = enabled(&tray);
+        assert!(on.contains(&("Turn off at the login screen".into(), true)));
+        assert!(
+            on.contains(&("Pair with a host…".into(), false)),
+            "would replace the service"
+        );
+        tray.login = Some(false);
+        tray.state = State::Reconnecting;
+        assert!(enabled(&tray).contains(&("Allow at the login screen…".into(), false)));
     }
 
     #[test]

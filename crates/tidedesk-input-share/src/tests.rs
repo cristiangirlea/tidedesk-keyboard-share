@@ -205,8 +205,9 @@ fn paired_guest_dials_its_host_again_from_the_saved_record() -> Result<()> {
 /// A login-screen service's certificate offered by the app is the one the host pins.
 #[test]
 fn connect_as_makes_the_host_pin_the_offered_certificate() -> Result<()> {
-    let service = rcgen::generate_simple_self_signed(vec!["keyboard.local".into()])?;
-    let service = service.cert.der().to_vec();
+    let service_dir = tempfile::tempdir()?;
+    let service_id = enrollment::identity(service_dir.path())?;
+    let service = service_id.certificate.to_vec();
     assert!(
         connect_as(
             &Peer {
@@ -239,13 +240,13 @@ fn connect_as_makes_the_host_pin_the_offered_certificate() -> Result<()> {
     let rx = thread::spawn(move || {
         connect_as(&p, &offered, Mode(1), &tx, &c1, &mut Recorder::default())
     });
-    let (mut guest, mut host) = (false, None);
+    let (mut guest, mut host) = (None, None);
     let until = Instant::now() + Duration::from_secs(10);
-    while !(guest && host.is_some()) && Instant::now() < until {
+    while !(guest.is_some() && host.is_some()) && Instant::now() < until {
         for n in ui.try_iter().chain(ui2.try_iter()) {
             match n {
                 Notice::Compare(_, _, ok) => ok.send(true)?,
-                Notice::LoginGuest(..) => guest = true,
+                Notice::LoginGuest(cert, addr, mode) => guest = Some((cert, addr, mode)),
                 Notice::LoginHost(dir, _, _) => host = Some(dir),
                 _ => {}
             }
@@ -254,10 +255,58 @@ fn connect_as_makes_the_host_pin_the_offered_certificate() -> Result<()> {
     }
     cancel.store(true, Ordering::Release);
     let _ = (sx.join(), rx.join());
-    ensure!(guest, "Guest got no host certificate");
+    let (host_cert, addr, mode) = guest.context("Guest got no host certificate")?;
     let dir = host.context("Host pinned nothing")?;
     ensure!(enrollment::peer(&dir)?.as_ref() == service.as_slice());
+    // The service's own key then reaches the host the app paired with.
+    ensure!(
+        saved_session(&dir, &service_id, host_cert, addr, mode)?,
+        "Service session carried no input"
+    );
     Ok(())
+}
+
+/// Runs the host's saved listener for `dir` and dials it as `guest`; true when input arrived.
+fn saved_session(
+    dir: &std::path::Path,
+    guest: &remembered::Identity,
+    host_cert: Vec<u8>,
+    addr: SocketAddr,
+    mode: Mode,
+) -> Result<bool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (q, events) = mpsc::sync_channel(4);
+    q.send(Input::Key(30, true))?;
+    drop(q);
+    let (tx, _ui) = mpsc::channel();
+    let records = Recorder::default();
+    let mut out = records.clone();
+    let host_cancel = cancel.clone();
+    let dir = dir.to_owned();
+    let host = thread::spawn(move || -> Result<()> {
+        let (identity, peer) = (enrollment::identity(&dir)?, enrollment::peer(&dir)?);
+        // The pairing endpoint may still hold the port for a moment.
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match quic::server_endpoint(addr, remembered::server_config(&identity, &peer)?) {
+                Ok(endpoint) => {
+                    return remembered::serve_on(endpoint, &peer, mode, &host_cancel, events);
+                }
+                Err(e) if Instant::now() > until => return Err(e),
+                Err(_) => thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    let pinned = CertificateDer::from(host_cert);
+    while !records.0.lock().unwrap().contains(&Input::Key(30, true)) && Instant::now() < until {
+        let _ = remembered::connect(addr, guest, &pinned, mode, &tx, &cancel, &mut out);
+        thread::sleep(Duration::from_millis(100));
+    }
+    cancel.store(true, Ordering::Release);
+    let _ = host.join();
+    let got = records.0.lock().unwrap().contains(&Input::Key(30, true));
+    Ok(got)
 }
 
 #[test]

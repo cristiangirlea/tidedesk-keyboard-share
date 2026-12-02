@@ -77,15 +77,11 @@ pub fn run() -> Result<()> {
     }
     .spawn()
     .context("Opening the Keyboard Share panel icon. On GNOME, enable AppIndicators.")?;
-    // While the login-screen service is on, it alone dials the host.
-    let service = login::available() && login::enabled();
-    if service {
+    // Turning the service on forgets this app's host, so the service alone dials it.
+    if saved.is_none() && login::available() && login::enabled() {
         panel.update(|p| p.detail = SERVICE.into());
     }
-    let mut next = saved
-        .as_ref()
-        .filter(|_| !service)
-        .map(|_| Action::Reconnect);
+    let mut next = saved.as_ref().map(|_| Action::Reconnect);
     loop {
         let action = match next.take() {
             Some(action) => action,
@@ -103,6 +99,12 @@ pub fn run() -> Result<()> {
                 result
             }
             Action::LoginOn => match allow_login_screen(&panel, &commands, &store) {
+                // A failed attempt may have forgotten this app's host.
+                Err(e) => {
+                    saved = store.load().ok().flatten();
+                    panel.update(|p| p.saved = saved.as_ref().map(|h| h.name.clone()));
+                    Err(e)
+                }
                 Ok(true) => {
                     saved = None;
                     panel.update(|p| {
@@ -115,7 +117,6 @@ pub fn run() -> Result<()> {
                     continue;
                 }
                 Ok(false) => Ok(()),
-                Err(e) => Err(e),
             },
             Action::Forget => {
                 let result = forget(&store);
@@ -134,6 +135,10 @@ pub fn run() -> Result<()> {
                 },
                 None => continue,
             },
+            // A pairing would replace the service's place on the host.
+            Action::Connect if login::available() && login::enabled() => Err(anyhow::anyhow!(
+                "Turn off the login screen first, then pair with a host"
+            )),
             Action::Connect => {
                 panel.update(|p| {
                     p.state = State::Pairing;
@@ -173,6 +178,14 @@ pub fn run() -> Result<()> {
     }
     panel.shutdown().wait();
     Ok(())
+}
+
+/// Takes no input: while pairing for the service, the service types later.
+struct Discard;
+impl share::Output for Discard {
+    fn apply(&mut self, _: share::Input) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct RoutedOutput {
@@ -319,10 +332,14 @@ fn pair_session(
         _ => anyhow::bail!("Unknown selection"),
     };
     let active = Arc::new(AtomicBool::new(false));
-    let mut output = RoutedOutput {
-        output: open_output(store, mode)?,
-        active: active.clone(),
-        failed: false,
+    // Pairing for the service needs no desktop permission: the service types.
+    let mut output = match service {
+        Some(_) => None,
+        None => Some(RoutedOutput {
+            output: open_output(store, mode)?,
+            active: active.clone(),
+            failed: false,
+        }),
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
@@ -372,9 +389,10 @@ fn pair_session(
         .find(|p| p.addr.to_string() == addr)
         .context("Select a host")?;
     thread::scope(|scope| -> Result<Option<Action>> {
-        let worker = scope.spawn(|| match service {
-            Some(cert) => share::connect_as(&peer, cert, mode, &tx, &cancel, &mut output),
-            None => share::connect(&peer, mode, &tx, &cancel, &mut output),
+        let worker = scope.spawn(|| match (service, output.as_mut()) {
+            (Some(cert), _) => share::connect_as(&peer, cert, mode, &tx, &cancel, &mut Discard),
+            (None, Some(out)) => share::connect(&peer, mode, &tx, &cancel, out),
+            (None, None) => Err(anyhow::anyhow!("No input session")),
         });
         let mut handle = |notice| -> Result<bool> {
             match notice {
@@ -395,11 +413,14 @@ fn pair_session(
                     choice.send(accept)?;
                     Ok(accept)
                 }
-                Notice::LoginGuest(cert, addr, granted) if service.is_some() => {
+                Notice::LoginGuest(cert, addr, granted) if let Some(offered) = service => {
                     let host = SavedHost::new(cert, addr, granted, &peer.name)?;
-                    login::enable(&host)?;
-                    // The host now pins the service's certificate, not this app's.
+                    // The host now pins the service's certificate, not this app's,
+                    // whether or not an administrator approves.
                     forget(store)?;
+                    login::enable(offered, &host).context(
+                        "The host now expects the login-screen service. Pair again to use it after sign-in",
+                    )?;
                     *saved = Some(host);
                     // The service takes over from this session.
                     Ok(false)
@@ -471,7 +492,10 @@ a service connects to that host, also after a restart, and this app no longer do
     });
     match pair(panel, commands, store, Some(&cert)) {
         (Some(_), _) => Ok(true),
-        (None, Stop::Ended(result)) => result.map(|()| false),
+        (None, Stop::Ended(Ok(()))) => {
+            anyhow::bail!("This host cannot be used at the login screen. Update it, then try again")
+        }
+        (None, Stop::Ended(Err(e))) => Err(e),
         (None, Stop::User(_)) => Ok(false),
     }
 }

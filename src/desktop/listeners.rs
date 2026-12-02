@@ -143,6 +143,17 @@ fn replaced(listeners: &[Saved], new: &Saved) -> Vec<usize> {
         .collect()
 }
 
+/// A guest paired again under a new identity, such as its login-screen service,
+/// replaces its old one: the old identity may no longer connect.
+fn retire(old: &Saved, new: &Saved, records: &Path) {
+    if old.dir != new.dir {
+        let _ = network::enrollment::forget(&old.dir);
+        if let Some(file) = old.file(records) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
 struct Running {
     updates: mpsc::Receiver<Notice>,
     events: mpsc::SyncSender<Input>,
@@ -216,13 +227,8 @@ impl App {
         for i in replaced(&saved_list, &saved).into_iter().rev() {
             let mut old = self.listeners.remove(i);
             old.stop();
-            // A guest paired again under a new identity, such as its login-screen
-            // service, replaces its old one; the old identity may no longer connect.
-            if old.saved.dir != saved.dir {
-                let _ = network::enrollment::forget(&old.saved.dir);
-                if let Some(file) = records().and_then(|d| old.saved.file(&d)) {
-                    let _ = std::fs::remove_file(file);
-                }
+            if let Some(dir) = records() {
+                retire(&old.saved, &saved, &dir);
             }
         }
         self.listeners.push(Listener::new(saved));
@@ -361,6 +367,39 @@ mod tests {
         let mut stranger = service.clone();
         stranger.name = "Other (192.168.1.40)".into();
         assert!(replaced(&all, &stranger).is_empty());
+    }
+    #[test]
+    fn a_replaced_identity_is_forgotten_and_the_same_one_kept() {
+        let base = tempfile::tempdir().unwrap();
+        let peers = base.path().join("Login peers");
+        let records = base.path().join("Sign-in guests");
+        let peer_cert = tempfile::tempdir().unwrap();
+        let cert = network::enrollment::identity(peer_cert.path())
+            .unwrap()
+            .certificate;
+        let make = |c: char| {
+            let mut a = args(48372, "Laptop (192.168.1.30)");
+            a[1] = peers
+                .join(c.to_string().repeat(64))
+                .to_string_lossy()
+                .into_owned();
+            let s = Saved::parse(&a, &peers).unwrap();
+            std::fs::create_dir_all(&s.dir).unwrap();
+            network::enrollment::enroll(&s.dir, cert.as_ref()).unwrap();
+            save_in(&records, &s).unwrap();
+            s
+        };
+        let (app, service) = (make('a'), make('c'));
+        retire(&app, &app, &records);
+        assert!(
+            network::enrollment::peer(&app.dir).is_ok(),
+            "same identity kept"
+        );
+        retire(&app, &service, &records);
+        assert!(network::enrollment::peer(&app.dir).is_err());
+        assert!(!app.file(&records).unwrap().exists());
+        assert!(network::enrollment::peer(&service.dir).is_ok());
+        assert!(service.file(&records).unwrap().exists());
     }
     #[test]
     fn listeners_prefer_the_saved_port_and_never_take_the_pairing_port() {
