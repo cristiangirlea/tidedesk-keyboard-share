@@ -1,5 +1,7 @@
 # TideDesk Keyboard Share
 
+[Changelog](CHANGELOG.md)
+
 Use one keyboard on computers connected to the same local network. Leave the keyboard plugged into or paired with the sender and choose which computer receives your typing. Connections go directly between the two computers using TLS.
 
 ![Windows Connect screen with keyboard and mouse selection](docs/screenshots/windows-connect.png)
@@ -10,12 +12,14 @@ Use one keyboard on computers connected to the same local network. Leave the key
 
 | Computer | Package | Supported role |
 | --- | --- | --- |
-| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-Windows-x64-0.3.10-preview.1.msi) | Host or receiver |
+| Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.11-preview.1/TideDesk-Keyboard-Share-Windows-x64-0.3.11-preview.1.msi) | Host or receiver |
 | Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/tidedesk-keyboard-share_0.3.10.preview1_amd64.deb) | Receiver |
 | Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver |
 | Mac with Intel | [Earlier macOS Intel receiver](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
 
-Preview 0.3.10 also includes an Intel package for testing. Its payload was cross-built and checked on Apple silicon. The desktop installers operate after sign-in. The experimental Windows login receiver requires separate setup and is available in the source tree.
+Windows is at preview 0.3.11; Ubuntu and macOS stay at 0.3.10, which pair with it. Preview 0.3.10 also includes an Intel Mac package for testing; its payload was cross-built and checked on Apple silicon. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which includes the sign-in service and offers the USBip-win2 driver it uses. The MSI and the other installers work after sign-in.
+
+**[Setup guide for Windows, Ubuntu and macOS](docs/setup.md)**: what to install and allow on each system, what works where, the known limitations, and prompts for an AI assistant to check a setup.
 
 On Ubuntu and macOS, choose the devices to receive and grant the operating system permission. Choose **Host a device** on Windows, search on the receiver, and compare the code on both computers. Choose **Disconnect** on the receiver to end sharing. These Mac preview installers are unsigned and unnotarized.
 
@@ -51,7 +55,7 @@ On macOS, run the capture policy test with `clang -fobjc-arc -Wall -Werror tests
 
 ## Windows settings
 
-In the 0.3.8 Windows app, open **Settings** on the host and select a paired computer. Choose Keyboard, Mouse, both, or neither, assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9, then select **Save settings**. Unchecked devices continue to work on the host. Changing the active computer's settings returns input to the host before the next switch. F12 always returns control while sharing.
+In the Windows app, open **Settings** on the host and select a paired computer. Assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9 and choose whether the mouse goes along, then select **Save settings**. The keyboard always moves with the shortcut. **Ctrl+Alt+M** turns the mouse on or off for the computer you are controlling; while it is off, the mouse stays on the host. **Ctrl+Alt+0** always returns control to the host.
 
 Saved preferences identify a computer by its displayed name and local address. Pair again if the address changes. Each connection requires a new code comparison, and settings can enable only the devices approved for that connection. **Forget** removes the saved profile and disconnects that computer if it is online.
 
@@ -62,7 +66,7 @@ Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Inst
 1. On the PC with the keyboard and mouse, choose **Host a device**. The host is visible for two minutes.
 2. On the laptop, choose **Search hosts**, select your PC and the input devices you want to receive, then click **Pair selected PC**.
 3. Compare the device choices and three groups of four letters or digits on both screens. Click **Codes match** on each.
-4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **F12** to return locally. In the development build, choose **Host a device** again to add another receiver. Updated receivers keep their guest number when both apps restart. Right-click the Windows tray icon or open the Mac menu bar icon to select a connected guest. You can assign shortcuts 1–9 or leave a guest without a shortcut.
+4. On the host, press **Ctrl+Alt+1** to route input even with another app in front. Repeat the shortcut or press **Ctrl+Alt+0** to return locally. In the development build, choose **Host a device** again to add another receiver. Updated receivers keep their guest number when both apps restart. Right-click the Windows tray icon or open the Mac menu bar icon to select a connected guest. You can assign shortcuts 1–9 or leave a guest without a shortcut.
 5. **Stop** disconnects all connections on the host. If inbound discovery is blocked, **Allow this LAN** on the host requests a Windows firewall rule for the installed executable and local subnet, UDP 48371–48375.
 
 The host shows median and 95th-percentile acknowledgement times in milliseconds over 32 round trips, including heartbeats and groups of input events. These measure the round trip to the receiver application. Display and peripheral latency are outside that measurement.

@@ -22,6 +22,13 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) ("tks-msix-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     $version = & "$PSScriptRoot/windows-payload.ps1" -Destination $stage
+    cargo build --release --locked -p tidedesk-input-share --example usbip_receiver
+    if ($LASTEXITCODE) { throw 'Sign-in receiver build failed.' }
+    $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+    Copy-Item -LiteralPath (Join-Path $meta.target_directory 'release/examples/usbip_receiver.exe') -Destination (Join-Path $stage 'LoginReceiver.exe')
+    # A package cannot install a driver; Settings runs this installer when the user asks.
+    Copy-Item -LiteralPath (& "$PSScriptRoot/usbip-driver.ps1") -Destination (Join-Path $stage 'USBip-0.9.8.1-x64.exe')
+    Add-Content (Join-Path $stage 'LICENSES.txt') ("`nUSBip-win2 0.9.8.1 (BSD-2-Clause)`n" + (Get-Content "$PSScriptRoot/usbip-win2-LICENSE.txt" -Raw))
     [xml]$manifest = Get-Content "$PSScriptRoot/AppxManifest.xml" -Raw
     $manifest.Package.Identity.SetAttribute('Name', $IdentityName)
     $manifest.Package.Identity.SetAttribute('Publisher', $Publisher)

@@ -5,6 +5,33 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.11-preview.1] - 2026-12-01
+
+Windows release. Ubuntu and macOS stay at 0.3.10 and pair with it.
+
+Known limitations: Ubuntu and Mac guests, and Windows guests without sign-in access, reconnect by hand after the host or the guest restarts. Only Windows guests can be used before sign-in, and only with the Microsoft Store package. A Mac host does not yet offer the Windows sign-in support, automatic reconnect or Ctrl+Alt+M and Ctrl+Alt+0. The host itself works once someone is signed in on it.
+
+### Added
+
+- A Windows guest can let its paired host type and move the mouse at the Windows sign-in screen, before anyone signs in. Access starts off, needs administrator approval in Settings, accepts only the paired host's certificate, and can be turned off again. The Microsoft Store package includes the sign-in service and offers the USBip-win2 driver it uses.
+- One Windows host serves several guests at once: Windows, Ubuntu and Mac guests each get a guest number and their own Ctrl+Alt+1–9 shortcut.
+- Windows guests with sign-in access turned on reconnect on their own after a restart, a shutdown or an app update, also while other guests stay connected.
+- Ctrl+Alt+M turns the mouse off or on for the guest you are controlling; while it is off the mouse stays on the host. The choice is saved per guest. Ctrl+Alt+0 returns control to the host.
+- The host starts in the notification area when you sign in on Windows.
+- Settings shows the app version.
+
+### Changed
+
+- New pairings share the keyboard and the mouse. The keyboard always moves with the guest shortcut.
+- Ctrl+Alt+0 replaces F12 for returning control to the Windows host.
+- The Store package opens its own firewall ports on private networks and keeps them across updates. Allow this LAN updates an existing rule instead of adding another.
+
+### Fixed
+
+- Updates no longer pause while the app or its sign-in service closes.
+- The window opened from the notification area paints its dark background.
+- Checkboxes and drop-down lists follow the dark theme.
+
 ## [0.3.10-preview.1] - 2026-11-30
 
 ### Changed
@@ -83,7 +110,8 @@ Released as [TideDesk Keyboard Share 0.2.0 preview 1 for Windows](https://github
 
 Released as [TideDesk Keyboard Share 0.1.0 preview 1](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1).
 
-[Unreleased]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.10-preview.1...HEAD
+[Unreleased]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.11-preview.1...HEAD
+[0.3.11-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.10-preview.1...v0.3.11-preview.1
 [0.3.10-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.9-preview.2...v0.3.10-preview.1
 [0.3.9-preview.2]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.8-preview.1...v0.3.9-preview.2
 [0.3.8-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.7-preview.1...v0.3.8-preview.1

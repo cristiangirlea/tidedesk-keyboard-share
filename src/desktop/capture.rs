@@ -36,6 +36,89 @@ pub(super) fn released() -> bool {
         .all(|v| GetAsyncKeyState(*v as i32) >= 0)
     }
 }
+/// Ctrl+Alt+M and Ctrl+Alt+0 while a guest is connected and the routing hook has
+/// not taken the key. Unlike a registered hotkey, a hook tells AltGr apart, so
+/// characters such as µ and } still type on the host.
+/// The hook runs on its own thread, so host typing never waits on the window, and
+/// posts the shortcut to the window as SHORTCUT with the key in wParam.
+pub(super) struct Shortcuts {
+    thread: u32,
+    worker: Option<thread::JoinHandle<()>>,
+}
+pub(super) const SHORTCUT: u32 = WM_APP + 44;
+// Shortcut keys held down, shared by both hooks so a repeat after a switch, or a
+// release seen without Ctrl+Alt, never acts twice or blocks the next press.
+static HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// A release always clears the key; a press returns true only the first time.
+fn shortcut_press(vk: u32, down: bool) -> bool {
+    let mut held = HELD.load(Ordering::Acquire);
+    let first = settings::first_press(&mut held, settings::shortcut_bit(vk), down);
+    HELD.store(held, Ordering::Release);
+    first
+}
+static TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+impl Shortcuts {
+    pub(super) fn install(window: HWND) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        TARGET.store(window as isize, Ordering::Release);
+        let (ready, started) = mpsc::channel();
+        let worker = thread::spawn(move || unsafe {
+            let hook =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(shortcut), GetModuleHandleW(null()), 0);
+            // Create the message queue before Drop can post WM_QUIT to it.
+            let mut m: MSG = zeroed();
+            PeekMessageW(&mut m, null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
+            let _ = ready.send((!hook.is_null()).then(|| GetCurrentThreadId()));
+            if hook.is_null() {
+                return;
+            }
+            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {}
+            UnhookWindowsHookEx(hook);
+        });
+        let thread = started.recv().ok().flatten()?;
+        Some(Self {
+            thread,
+            worker: Some(worker),
+        })
+    }
+}
+impl Drop for Shortcuts {
+    fn drop(&mut self) {
+        unsafe {
+            PostThreadMessageW(self.thread, WM_QUIT, 0, 0);
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+unsafe extern "system" fn shortcut(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if n == HC_ACTION as i32 {
+            let k = &*(l as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != INPUT_TAG && matches!(k.vkCode, settings::VK_M | settings::VK_0) {
+                // Modifiers pressed earlier are already in the asynchronous state.
+                let held = |vk: u16| GetAsyncKeyState(i32::from(vk)) < 0;
+                let modifiers = held(VK_LCONTROL) as u8
+                    | (held(VK_RCONTROL) as u8) << 1
+                    | (held(VK_LMENU) as u8) << 2
+                    | (held(VK_RMENU) as u8) << 3;
+                let down = k.flags & LLKHF_UP == 0;
+                if !down {
+                    shortcut_press(k.vkCode, false);
+                }
+                if settings::ctrl_alt(modifiers) {
+                    if down && shortcut_press(k.vkCode, true) {
+                        let window = TARGET.load(Ordering::Acquire) as HWND;
+                        PostMessageW(window, SHORTCUT, k.vkCode as usize, 0);
+                    }
+                    return 1;
+                }
+            }
+        }
+        CallNextHookEx(null_mut(), n, w, l)
+    }
+}
 pub(super) struct Hooks {
     keyboard: HHOOK,
     mouse: HHOOK,
@@ -120,15 +203,6 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return false;
                 };
                 let down = k.flags & LLKHF_UP == 0;
-                if k.vkCode == VK_F12 as u32 {
-                    if down {
-                        a.local();
-                    }
-                    return true;
-                }
-                if !a.slots[a.selected].as_ref().is_some_and(|d| d.mode.keys()) {
-                    return false;
-                }
                 let bit = match k.vkCode as u16 {
                     VK_LCONTROL => 1,
                     VK_RCONTROL => 2,
@@ -141,12 +215,31 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 } else {
                     h.modifiers &= !bit;
                 }
+                let ctrl_alt = settings::ctrl_alt(h.modifiers);
+                if !down {
+                    shortcut_press(k.vkCode, false);
+                }
+                // Ctrl+Alt+0 is this PC, beside Ctrl+Alt+1-9 for the guests.
+                if ctrl_alt && k.vkCode == settings::VK_0 {
+                    if down && shortcut_press(k.vkCode, true) {
+                        a.local();
+                    }
+                    return true;
+                }
+                if !a.slots[a.selected].as_ref().is_some_and(|d| d.mode.keys()) {
+                    return false;
+                }
                 if down
-                    && h.modifiers & 3 != 0
-                    && h.modifiers & 12 != 0
+                    && ctrl_alt
                     && (0x31..=0x39).contains(&k.vkCode)
                     && a.switch_digit((k.vkCode - 0x30) as usize)
                 {
+                    return true;
+                }
+                if ctrl_alt && k.vkCode == settings::VK_M {
+                    if down && shortcut_press(k.vkCode, true) {
+                        a.toggle_mouse();
+                    }
                     return true;
                 }
                 if (1..=127).contains(&k.scanCode) {

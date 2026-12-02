@@ -71,19 +71,30 @@ fn serve(
     events: Receiver<Input>,
 ) -> Result<()> {
     wire.check_leaf(peer)?;
+    // The receiver may ask for fewer devices than the host allows, never more.
+    let requested = Mode(read::<1>(&mut wire)?[0]);
     ensure!(
-        read::<1>(&mut wire)? == [mode.0],
+        (1..=3).contains(&requested.0) && requested.0 & !mode.0 == 0,
         "Saved device permissions differ"
     );
-    send(&mut wire, &[mode.0])?;
+    send(&mut wire, &[requested.0])?;
     if wire.protocol().as_deref() == Some(NUMBERED) {
         let n = guest_numbers::number_for(peer.as_ref(), 0)?;
         send(&mut wire, &n.to_be_bytes())?;
         tx.send(Notice::GuestNumber(n))?;
     }
-    tx.send(Notice::Live(mode))?;
+    tx.send(Notice::Live(requested))?;
+    // A receiver ends the session on any event outside its approved devices.
+    let (allowed, filtered) = mpsc::sync_channel(512);
+    thread::spawn(move || {
+        for e in events {
+            if e.allowed(requested) && allowed.send(e).is_err() {
+                break;
+            }
+        }
+    });
     let (reader, writer) = wire.halves();
-    stream_events(reader, writer, events, tx, cancel, true)
+    stream_events(reader, writer, filtered, tx, cancel, true)
 }
 
 /// The receiver dials the enrolled host. A changed host fails authentication
@@ -98,7 +109,7 @@ pub fn connect(
     out: &mut impl Output,
 ) -> Result<()> {
     ensure!((1..=3).contains(&mode.0), "Invalid device selection");
-    let mut wire = quic::dial_tls(addr, client(identity, peer)?, cancel)?;
+    let mut wire = quic::dial_tls_any(addr, client(identity, peer)?, cancel)?;
     wire.check_leaf(peer)?;
     send(&mut wire, &[mode.0])?;
     ensure!(
@@ -140,6 +151,7 @@ mod tests {
         receiver: &Identity,
         expected_host: &Identity,
         expected_receiver: &Identity,
+        host_mode: Mode,
         receiver_mode: Mode,
     ) -> Result<(bool, Sink)> {
         let endpoint = quic::server_endpoint(
@@ -152,6 +164,7 @@ mod tests {
         let (queue, events) = mpsc::sync_channel(4);
         queue.send(Input::Activate)?;
         queue.send(Input::Key(0x39, true))?;
+        queue.send(Input::Move(4, -2))?;
         queue.send(Input::Release)?;
         drop(queue);
         let mut sink = Sink::default();
@@ -160,7 +173,7 @@ mod tests {
                 serve(
                     quic::accept(endpoint, &cancel)?,
                     &expected_receiver.certificate,
-                    Mode(3),
+                    host_mode,
                     &tx,
                     &cancel,
                     events,
@@ -186,11 +199,93 @@ mod tests {
         let mac = identity();
         let laptop = identity();
         for _ in 0..2 {
-            let (accepted, sink) = session(&mac, &laptop, &mac, &laptop, Mode(3))?;
+            let (accepted, sink) = session(&mac, &laptop, &mac, &laptop, Mode(3), Mode(3))?;
             assert!(accepted);
             assert!(sink.0.contains(&Input::Key(0x39, true)));
             assert!(sink.0.contains(&Input::Key(0x39, false)));
+            assert!(sink.0.contains(&Input::Move(4, -2)));
         }
+        Ok(())
+    }
+
+    fn port(n: u16) -> u16 {
+        quic::HOST_PORTS.start() + n
+    }
+
+    #[test]
+    fn receiver_finds_host_that_moved_to_another_port() -> Result<()> {
+        let (mac, laptop, stranger) = (identity(), identity(), identity());
+        // A different host now holds the saved port; only the pinned one may win.
+        let _impostor = quic::server_endpoint(
+            (Ipv4Addr::LOCALHOST, port(0)).into(),
+            server(&stranger, &laptop.certificate)?,
+        )?;
+        let endpoint = quic::server_endpoint(
+            (Ipv4Addr::LOCALHOST, port(2)).into(),
+            server(&mac, &laptop.certificate)?,
+        )?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, _notices) = mpsc::channel();
+        let (queue, events) = mpsc::sync_channel(4);
+        queue.send(Input::Key(0x39, true))?;
+        drop(queue);
+        let mut sink = Sink::default();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                serve(
+                    quic::accept(endpoint, &cancel)?,
+                    &laptop.certificate,
+                    Mode(3),
+                    &tx,
+                    &cancel,
+                    events,
+                )
+            });
+            let saved = (Ipv4Addr::LOCALHOST, port(0)).into();
+            let _ = connect(
+                saved,
+                &laptop,
+                &mac.certificate,
+                Mode(1),
+                &tx,
+                &cancel,
+                &mut sink,
+            );
+            cancel.store(true, Ordering::Release);
+            let _ = server.join();
+        });
+        assert!(sink.0.contains(&Input::Key(0x39, true)));
+        Ok(())
+    }
+
+    #[test]
+    fn dialing_every_port_stops_on_cancel_and_reports_the_saved_port() -> Result<()> {
+        let (mac, laptop) = (identity(), identity());
+        let saved = (Ipv4Addr::LOCALHOST, port(1)).into();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let started = std::time::Instant::now();
+        let e = quic::dial_tls_any(saved, client(&laptop, &mac.certificate)?, &cancelled)
+            .err()
+            .context("dial succeeded without a host")?;
+        assert!(format!("{e:#}").contains("Cancelled"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let open = Arc::new(AtomicBool::new(false));
+        let e = quic::dial_tls_any(saved, client(&laptop, &mac.certificate)?, &open)
+            .err()
+            .context("dial succeeded without a host")?;
+        assert!(format!("{e:#}").contains("unreachable"), "{e:#}");
+        Ok(())
+    }
+
+    #[test]
+    fn receiver_approved_for_fewer_devices_gets_only_those() -> Result<()> {
+        let mac = identity();
+        let laptop = identity();
+        let (accepted, sink) = session(&mac, &laptop, &mac, &laptop, Mode(3), Mode(1))?;
+        assert!(accepted);
+        assert!(sink.0.contains(&Input::Key(0x39, true)));
+        assert!(sink.0.contains(&Input::Key(0x39, false)));
+        assert!(!sink.0.iter().any(|e| matches!(e, Input::Move(..))));
         Ok(())
     }
 
@@ -199,12 +294,17 @@ mod tests {
         let mac = identity();
         let laptop = identity();
         let stranger = identity();
-        for (host, receiver, mode) in [
-            (&stranger, &laptop, Mode(3)),
-            (&mac, &stranger, Mode(3)),
-            (&mac, &laptop, Mode(1)),
+        for (host, receiver, host_mode, mode) in [
+            (&stranger, &laptop, Mode(3), Mode(3)),
+            (&mac, &stranger, Mode(3), Mode(3)),
+            // A receiver asking for more devices than the host allows.
+            (&mac, &laptop, Mode(1), Mode(3)),
+            (&mac, &laptop, Mode(1), Mode(2)),
+            // No devices, or bits outside keyboard and mouse.
+            (&mac, &laptop, Mode(3), Mode(0)),
+            (&mac, &laptop, Mode(3), Mode(4)),
         ] {
-            let (accepted, sink) = session(host, receiver, &mac, &laptop, mode)?;
+            let (accepted, sink) = session(host, receiver, &mac, &laptop, host_mode, mode)?;
             assert!(!accepted);
             assert!(sink.0.is_empty());
         }

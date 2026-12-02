@@ -113,6 +113,8 @@ pub(super) fn update(app: &mut App) {
             settings::POINTER,
             settings::SAVE,
             settings::FORGET,
+            login::ALLOW,
+            login::APPLY,
         ] {
             let child = GetDlgItem(app.hwnd, id);
             if let Some(&(_, x, y, w, h)) = controls.iter().find(|c| c.0 == id) {

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="TideDesk Keyboard Share sign-in support" Version="$(var.Version)" Language="1033" Manufacturer="TideDesk" UpgradeCode="{8617F4E0-72E1-45C2-92F8-511DD2A86DC0}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer receiver is installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder"><Directory Id="BrokerDir" Name="TideDesk Keyboard Share Login">
+        <Component Id="Broker" Guid="{FE476C47-A11B-41E2-9897-F2B73DA62C05}" Win64="yes">
+          <File Id="Receiver" Name="LoginReceiver.exe" Source="$(var.Receiver)" KeyPath="yes"/>
+          <File Id="Script" Name="login-config.ps1" Source="$(var.Script)"/>
+        </Component>
+      </Directory></Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="Broker"/></Feature>
+    <CustomAction Id="InitKey" Directory="BrokerDir" ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[#Script]&quot; initialize" Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="RemoveAuthorization" Directory="BrokerDir" ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[#Script]&quot; uninstall" Execute="deferred" Impersonate="no" Return="check"/>
+    <InstallExecuteSequence>
+      <Custom Action="InitKey" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="RemoveAuthorization" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

@@ -3,3 +3,5 @@
 /*.deb
 /.private/
 /target/
+/target-*/
+/CLAUDE.local.md

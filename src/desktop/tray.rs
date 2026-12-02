@@ -15,6 +15,7 @@ pub(super) const CALLBACK: u32 = WM_APP + 41;
 pub(super) const SELECT: u32 = WM_APP + 42;
 pub(super) const QUIT: usize = 4091;
 pub(super) const OPEN: usize = 4092;
+pub(super) const MOUSE: usize = 4094;
 
 pub(super) struct Tray {
     window: HWND,
@@ -72,7 +73,7 @@ impl Tray {
                 let mut pixels =
                     include_bytes!("../../assets/keyboard-share-panel-64.argb").to_vec();
                 number_badge::paint(&mut pixels, 64, n);
-                for p in pixels.chunks_exact_mut(4) {
+                for p in pixels.as_chunks_mut::<4>().0 {
                     let a = u16::from(p[0]);
                     let premul = |v: u8| (u16::from(v) * a / 255) as u8;
                     let bgra = [premul(p[3]), premul(p[2]), premul(p[1]), p[0]];
@@ -106,7 +107,12 @@ impl Tray {
             SetForegroundWindow(self.window);
         }
     }
-    pub fn menu(&self, devices: impl IntoIterator<Item = (usize, String)>) {
+    /// `toggle` holds the devices of the guest the mouse item acts on, when there is one.
+    pub fn menu(
+        &self,
+        devices: impl IntoIterator<Item = (usize, String)>,
+        toggle: Option<tidedesk_input_share::Mode>,
+    ) {
         unsafe {
             let menu = CreatePopupMenu();
             if menu.is_null() {
@@ -114,6 +120,16 @@ impl Tray {
             }
             for (slot, label) in devices {
                 AppendMenuW(menu, MF_STRING, 5000 + slot, wide(&label).as_ptr());
+            }
+            if let Some(mode) = toggle {
+                let checked = if mode.mouse() {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+                let label = wide("Mouse to this guest\tCtrl+Alt+M");
+                AppendMenuW(menu, MF_STRING | checked, MOUSE, label.as_ptr());
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
             }
             AppendMenuW(menu, MF_STRING, OPEN, wide("Open Keyboard Share").as_ptr());
             AppendMenuW(menu, MF_STRING, QUIT, wide("Quit Keyboard Share").as_ptr());

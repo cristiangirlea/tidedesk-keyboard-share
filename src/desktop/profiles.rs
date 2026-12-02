@@ -48,15 +48,15 @@ impl Profiles {
                     lines.next(),
                     lines.next().and_then(|v| v.parse::<usize>().ok()),
                     lines.next().and_then(|v| v.parse::<u8>().ok()),
-                ) {
-                    if digit <= 9 && mode <= 3 {
-                        profiles.push(Profile {
-                            number: 0,
-                            name: name.into(),
-                            digit,
-                            mode: Mode(mode),
-                        });
-                    }
+                ) && digit <= 9
+                    && mode <= 3
+                {
+                    profiles.push(Profile {
+                        number: 0,
+                        name: name.into(),
+                        digit,
+                        mode: Mode(mode),
+                    });
                 }
             }
         }

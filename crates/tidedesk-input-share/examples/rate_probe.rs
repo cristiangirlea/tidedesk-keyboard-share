@@ -28,7 +28,7 @@ impl tidedesk_input_share::Output for Recorder {
     fn apply_moves(&mut self, moves: &[(i16, i16)]) -> Result<()> {
         ensure!(self.times.len() + moves.len() <= 12000, "Diagnostic limit");
         for (i, delta) in moves.iter().enumerate() {
-            let sign = if (self.times.len() + i) % 2 == 0 {
+            let sign = if (self.times.len() + i).is_multiple_of(2) {
                 1
             } else {
                 -1

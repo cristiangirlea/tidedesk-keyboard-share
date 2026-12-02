@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Bundle Name="TideDesk Keyboard Share" Version="$(var.Version)" Manufacturer="TideDesk"
+          UpgradeCode="{76D23C10-72FF-4BDC-85AC-0A9ECDDECAB0}">
+    <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.HyperlinkLicense">
+      <bal:WixStandardBootstrapperApplication LicenseUrl="https://github.com/cristiangirlea/tidedesk-keyboard-share/blob/main/LICENSE"/>
+    </BootstrapperApplicationRef>
+    <util:RegistrySearch Id="InstalledUsbIp" Root="HKLM" Win64="yes" Result="value"
+      Variable="UsbIpVersion" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1" Value="DisplayVersion"/>
+    <Chain>
+      <ExePackage Id="UsbIp" DisplayName="USBip virtual input driver" SourceFile="$(var.Driver)"
+        PerMachine="yes" Permanent="yes" Compressed="yes" Vital="yes"
+        DetectCondition="UsbIpVersion AND UsbIpVersion &gt;= v0.9.8.1"
+        InstallCommand="/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"/>
+      <MsiPackage Id="LoginSupport" SourceFile="$(var.LoginMsi)" Compressed="yes" Vital="yes"/>
+      <MsiPackage Id="KeyboardShare" SourceFile="$(var.Msi)" Compressed="yes" Vital="yes"/>
+    </Chain>
+  </Bundle>
+</Wix>

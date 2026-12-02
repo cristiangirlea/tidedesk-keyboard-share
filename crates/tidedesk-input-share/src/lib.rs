@@ -8,6 +8,8 @@ pub mod guest_numbers;
 pub mod hid;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(windows)]
+pub mod login_pair;
 #[cfg(target_os = "macos")]
 pub mod macos;
 mod quic;
@@ -74,6 +76,10 @@ impl Mode {
     }
 }
 pub enum Notice {
+    #[cfg(windows)]
+    LoginHost(std::path::PathBuf, SocketAddr, Mode),
+    #[cfg(windows)]
+    LoginGuest(Vec<u8>, SocketAddr, Mode),
     Found(Peer),
     Compare(String, Mode, Sender<bool>),
     Live(Mode),
@@ -107,6 +113,14 @@ impl Input {
         let [a0, a1] = a.to_be_bytes();
         let [b0, b1] = b.to_be_bytes();
         [kind, a0, a1, b0, b1]
+    }
+    /// Whether a receiver approved for `mode` accepts this event.
+    pub fn allowed(&self, mode: Mode) -> bool {
+        match self {
+            Self::Idle | Self::Activate | Self::Release => true,
+            Self::Key(..) => mode.keys(),
+            Self::Move(..) | Self::Button(..) | Self::Wheel(..) => mode.mouse(),
+        }
     }
     pub fn decode(buf: [u8; 5], mode: Mode) -> Result<Self> {
         let a = u16::from_be_bytes([buf[1], buf[2]]);
@@ -516,6 +530,10 @@ fn receive(
     s.limit = IO;
     if s.numbered() {
         send(&mut s, &guest_numbers::local_id()?)?;
+        #[cfg(windows)]
+        if s.protocol().as_deref() == Some(b"tidedesk-input/8") {
+            login_pair::guest(&mut s, tx, mode)?;
+        }
         let n = u32::from_be_bytes(read::<4>(&mut s)?);
         ensure!(n != 0, "Invalid guest number");
         out.guest_number(n);
@@ -627,7 +645,17 @@ fn send_inputs_numbered(
     s.limit = IO;
     if s.numbered() {
         let id = read::<32>(&mut s)?;
-        let n = guest_numbers::number_for(&id, preferred)?;
+        #[cfg(windows)]
+        let login_cert = if s.protocol().as_deref() == Some(b"tidedesk-input/8") {
+            Some(login_pair::host(&mut s, tx, mode)?)
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let id = login_cert.as_deref().unwrap_or(&id);
+        #[cfg(not(windows))]
+        let id = id.as_slice();
+        let n = guest_numbers::number_for(id, preferred)?;
         send(&mut s, &n.to_be_bytes())?;
         tx.send(Notice::GuestNumber(n))?;
     }

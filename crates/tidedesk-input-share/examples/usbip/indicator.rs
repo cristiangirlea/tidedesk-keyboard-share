@@ -53,7 +53,9 @@ unsafe extern "system" fn proc(w: HWND, m: u32, p: WPARAM, l: LPARAM) -> LRESULT
             }
             match (m, p, l as u32) {
                 (tray::CALLBACK, _, WM_LBUTTONUP) | (WM_COMMAND, tray::OPEN, _) => icon.open(),
-                (tray::CALLBACK, _, WM_RBUTTONUP) => icon.menu(std::iter::empty()),
+                (tray::CALLBACK, _, WM_RBUTTONUP) => icon.menu(std::iter::empty(), None),
+                // Updates and sign-out end the session; Windows waits on a tray app that stays.
+                (WM_ENDSESSION, 1.., _) => std::process::exit(0),
                 (WM_CLOSE, _, _) => {
                     ShowWindow(w, SW_HIDE);
                 }

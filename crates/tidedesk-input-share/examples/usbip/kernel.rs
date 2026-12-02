@@ -82,7 +82,11 @@ fn complete(s: &mut TcpStream, c: Completion) -> Result<()> {
     };
     reply(s, 3, c.seqnum, errno, c.actual as u32, &c.data)
 }
-pub fn serve(listener: TcpListener, reports: mpsc::Receiver<Vec<u8>>) -> Result<()> {
+pub fn serve(
+    listener: TcpListener,
+    reports: mpsc::Receiver<Vec<u8>>,
+    configured: mpsc::Sender<()>,
+) -> Result<()> {
     let mut s = loop {
         let (candidate, _) = listener.accept()?;
         if local::peer_pid(&candidate).ok() == Some(4) {
@@ -112,11 +116,31 @@ pub fn serve(listener: TcpListener, reports: mpsc::Receiver<Vec<u8>>) -> Result<
             }
         }
     });
+    // Sequence number of a SET_CONFIGURATION that has not completed yet.
+    let mut pending = None;
+    let note = |pending: &mut Option<u32>, c: &Completion| {
+        if *pending == Some(c.seqnum) {
+            *pending = None;
+            if matches!(c.status, Status::Ok) {
+                let _ = configured.send(());
+            }
+        }
+    };
     let result = (|| -> Result<()> {
         loop {
             match rx.recv_timeout(Duration::from_millis(2)) {
                 Ok(Request::Data(urb)) => {
+                    if urb.setup.as_ref().is_some_and(|s| {
+                        tidedesk_input_share::login_pair::sets_configuration(
+                            s.request_type,
+                            s.request,
+                            s.value,
+                        )
+                    }) {
+                        pending = Some(urb.seqnum);
+                    }
                     for c in bus.submit(urb).completions {
+                        note(&mut pending, &c);
                         complete(&mut s, c)?
                     }
                 }
@@ -125,6 +149,7 @@ pub fn serve(listener: TcpListener, reports: mpsc::Receiver<Vec<u8>>) -> Result<
                         Unlink::NotHeld => 0,
                         Unlink::Cancelled => -104,
                         Unlink::Completed(c) => {
+                            note(&mut pending, &c);
                             complete(&mut s, c)?;
                             0
                         }
@@ -136,6 +161,7 @@ pub fn serve(listener: TcpListener, reports: mpsc::Receiver<Vec<u8>>) -> Result<
                 Err(mpsc::RecvTimeoutError::Disconnected) => bail!("USB/IP driver disconnected"),
             }
             for c in bus.poll().completions {
+                note(&mut pending, &c);
                 complete(&mut s, c)?
             }
         }

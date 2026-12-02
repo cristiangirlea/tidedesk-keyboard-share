@@ -56,6 +56,21 @@ fn session_with_events(mode: Mode, approve_both: bool, extra: &[Input]) -> Resul
     ensure!(records.0.lock().unwrap().is_empty(), "Input before consent");
     r.send(approve_both)?;
     if approve_both {
+        #[cfg(windows)]
+        {
+            let Notice::LoginGuest(host_cert, _, granted) = ui.recv_timeout(IO)? else {
+                bail!("Guest did not receive the authenticated host identity")
+            };
+            let Notice::LoginHost(dir, _, allowed) = ui2.recv_timeout(IO)? else {
+                bail!("Host did not bind the guest identity")
+            };
+            ensure!(
+                mode == granted && allowed == mode,
+                "Saved permissions differ"
+            );
+            ensure!(enrollment::identity(&dir)?.certificate.as_ref() == host_cert);
+            ensure!(enrollment::peer(&dir)?.as_ref() == login_pair::guest_certificate()?);
+        }
         let Notice::GuestNumber(n) = ui.recv_timeout(IO)? else {
             bail!("Missing receiver number")
         };
@@ -308,4 +323,135 @@ fn loopback_rtt() -> Result<()> {
     );
     drop(s);
     t.join().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_configuration_and_device_lists() {
+    use login_pair::{multi_sz, sets_configuration};
+    assert!(sets_configuration(0, 9, 1));
+    assert!(
+        !sets_configuration(0, 9, 0),
+        "unconfigure is not enumeration"
+    );
+    assert!(!sets_configuration(0x80, 6, 0x100), "GET_DESCRIPTOR");
+    assert!(!sets_configuration(0x21, 9, 0x200), "HID SET_REPORT");
+    let list: Vec<u16> = "ROOT\\USB\\0002\0ROOT\\USB\\0003\0\0"
+        .encode_utf16()
+        .collect();
+    assert_eq!(multi_sz(&list), [r"ROOT\USB\0002", r"ROOT\USB\0003"]);
+    assert!(multi_sz(&[0, 0]).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_reports_and_controller_resets() {
+    use login_pair::{RESET_INTERVAL, queue_report, reset_due};
+    use std::{sync::mpsc, time::Duration};
+    let (tx, rx) = mpsc::sync_channel::<u8>(1);
+    tx.try_send(0).unwrap();
+    assert!(
+        queue_report(tx.try_send(1), false).is_ok(),
+        "full before configuration"
+    );
+    assert!(
+        queue_report(tx.try_send(1), true).is_err(),
+        "full once configured"
+    );
+    drop(rx);
+    assert!(queue_report(tx.try_send(1), false).is_err(), "server gone");
+    let (tx, _rx) = mpsc::sync_channel::<u8>(1);
+    assert!(queue_report(tx.try_send(1), true).is_ok());
+    assert!(reset_due(None));
+    assert!(!reset_due(Some(Duration::from_secs(30))));
+    assert!(!reset_due(Some(RESET_INTERVAL - Duration::from_secs(1))));
+    assert!(reset_due(Some(RESET_INTERVAL)));
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_reports_before_configuration_keep_only_the_current_state() {
+    let mut held = login_pair::HeldReports::default();
+    held.hold(&[1, 0, 0, 4, 0, 0, 0, 0, 0]);
+    held.hold(&[2, 1, 5, 0, 7, 0, 1, 0]);
+    held.hold(&[1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    held.hold(&[]);
+    assert_eq!(
+        held.take(),
+        [
+            vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![2, 1, 0, 0, 0, 0, 0, 0]
+        ],
+        "keys released, mouse button kept without movement"
+    );
+    assert!(held.take().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_service_after_worker() {
+    use login_pair::{NextWorker, RESET_INTERVAL, WORKER_UNCONFIGURED, after_worker};
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    assert_eq!(
+        after_worker(Some(WORKER_UNCONFIGURED), s(15), s(0), None),
+        NextWorker {
+            delay: s(2),
+            reset_controller: true
+        }
+    );
+    assert!(!after_worker(Some(WORKER_UNCONFIGURED), s(15), s(2), Some(s(30))).reset_controller);
+    assert!(
+        after_worker(Some(WORKER_UNCONFIGURED), s(15), s(2), Some(RESET_INTERVAL)).reset_controller
+    );
+    assert!(
+        !after_worker(Some(2), s(5), s(2), None).reset_controller,
+        "unreachable host"
+    );
+    assert!(
+        !after_worker(None, s(5), s(2), None).reset_controller,
+        "grant changed"
+    );
+    assert_eq!(
+        after_worker(Some(0), s(120), s(15), None).delay,
+        s(0),
+        "healthy session"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn host_starts_at_sign_in_only_with_sign_in_guests() {
+    use login_pair::hosts_sign_in_guests;
+    let app = tempfile::tempdir().unwrap();
+    assert!(!hosts_sign_in_guests(app.path()));
+    std::fs::create_dir(app.path().join("Sign-in guests")).unwrap();
+    assert!(!hosts_sign_in_guests(app.path()), "empty folder");
+    std::fs::write(app.path().join("Sign-in guests").join("ab"), "record").unwrap();
+    assert!(hosts_sign_in_guests(app.path()), "migrated record");
+    let old = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("enrolled-host"), "record").unwrap();
+    assert!(
+        hosts_sign_in_guests(old.path()),
+        "record of an earlier version"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn usbip_worker_retry_backoff() {
+    use login_pair::retry_delay;
+    use std::time::Duration;
+    let short = Duration::from_secs(3);
+    let mut d = Duration::ZERO;
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        d = retry_delay(d, short);
+        seen.push(d.as_secs());
+    }
+    assert_eq!(seen, [2, 4, 8, 15, 15, 15]);
+    assert_eq!(
+        retry_delay(Duration::from_secs(15), Duration::from_secs(60)),
+        Duration::ZERO
+    );
 }

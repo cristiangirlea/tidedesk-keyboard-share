@@ -149,7 +149,7 @@ impl Output for Desktop {
             let mut frame = [0u8; 5 + 4 * MAX_MOVES];
             frame[0] = MOVE_BATCH;
             frame[1] = chunk.len() as u8;
-            for (bytes, (x, y)) in frame[5..].chunks_exact_mut(4).zip(chunk) {
+            for (bytes, (x, y)) in frame[5..].as_chunks_mut::<4>().0.iter_mut().zip(chunk) {
                 bytes[..2].copy_from_slice(&x.to_be_bytes());
                 bytes[2..].copy_from_slice(&y.to_be_bytes());
             }
@@ -167,11 +167,20 @@ pub fn agent() -> Result<()> {
             continue;
         };
         let Ok(s) = TcpStream::connect(("127.0.0.1", PORT)) else {
+            // Revoked access ends the agent; Settings starts a new one if it is enabled again.
+            use tidedesk_input_share::login_pair;
+            if login_pair::packaged()
+                && login_pair::grant_key(false)
+                    .and_then(|k| Ok(k.get_value::<String, _>("AllowedHost")?))
+                    .is_err()
+            {
+                return Ok(());
+            }
             thread::sleep(Duration::from_millis(250));
             continue;
         };
         let mut roots = RootCertStore::empty();
-        let cert = std::fs::read(std::env::current_exe()?.with_file_name("broker.der"))?;
+        let cert = tidedesk_input_share::login_pair::guest_certificate()?;
         roots.add(CertificateDer::from(cert))?;
         let mut client = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
             .with_root_certificates(roots)
@@ -206,7 +215,7 @@ pub fn agent() -> Result<()> {
                     let mut bytes = [0; 4 * MAX_MOVES];
                     s.read_exact(&mut bytes[..4 * count])?;
                     let mut moves = [(0, 0); MAX_MOVES];
-                    for (dest, b) in moves[..count].iter_mut().zip(bytes.chunks_exact(4)) {
+                    for (dest, b) in moves[..count].iter_mut().zip(bytes.as_chunks::<4>().0) {
                         *dest = (
                             i16::from_be_bytes([b[0], b[1]]),
                             i16::from_be_bytes([b[2], b[3]]),
