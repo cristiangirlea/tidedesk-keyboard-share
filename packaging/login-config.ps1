@@ -25,7 +25,7 @@ function Stop-Receiver {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false
         }
     }
-    foreach ($path in @($state,$pin)) {
+    foreach ($path in @($state,$pin,(Join-Path $private 'host-address'))) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
     }
 }

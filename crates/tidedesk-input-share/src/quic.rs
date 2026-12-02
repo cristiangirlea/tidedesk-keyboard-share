@@ -74,6 +74,8 @@ fn wait<T>(f: impl Future<Output = T>, cancel: &Cancel, limit: Duration) -> io::
 pub(super) struct Wire {
     _endpoint: Endpoint,
     conn: Connection,
+    /// The address this side dialled or accepted from.
+    dialled: SocketAddr,
     send: SendStream,
     recv: RecvStream,
     cancel: Cancel,
@@ -87,6 +89,11 @@ impl Wire {
     #[cfg(windows)]
     pub(super) fn remote(&self) -> SocketAddr {
         self.conn.remote_address()
+    }
+    /// Where this side reached the peer. A host can answer from another of its
+    /// addresses, so this, not the connection's current address, is worth saving.
+    pub(super) fn dialled(&self) -> SocketAddr {
+        self.dialled
     }
     pub(super) fn halves(&mut self) -> (impl Read + Send + '_, impl Write + '_) {
         (
@@ -192,6 +199,7 @@ pub(super) fn accept(ep: Endpoint, cancel: &Cancel) -> Result<Wire> {
     let (send, recv) = wait(conn.accept_bi(), cancel, IO)??;
     Ok(Wire {
         _endpoint: ep,
+        dialled: conn.remote_address(),
         conn,
         send,
         recv,
@@ -285,6 +293,7 @@ pub(super) fn dial_tls(addr: SocketAddr, tls: ClientConfig, cancel: &Cancel) -> 
     let (send, recv) = wait(conn.open_bi(), cancel, IO)??;
     Ok(Wire {
         _endpoint: ep,
+        dialled: addr,
         conn,
         send,
         recv,
