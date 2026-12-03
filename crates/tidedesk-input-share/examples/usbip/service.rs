@@ -310,6 +310,11 @@ fn supervise(stop: mpsc::Receiver<()>) -> Result<()> {
                 }
             }
         }
+        if grant.is_none() && active.is_none() {
+            // Revoked access keeps no trace of where the host was; the worker that
+            // could still write it has been stopped above.
+            let _ = tidedesk_input_share::remembered::forget_address(&dir);
+        }
         if active.is_none()
             && std::time::Instant::now() >= next
             && let Some(grant) = grant
