@@ -57,9 +57,14 @@ pub(super) fn local_id() -> Result<[u8; 32]> {
         .map_err(|_| anyhow::anyhow!("Invalid device identifier"))
 }
 pub fn number_for(key: &[u8], preferred: u32) -> Result<u32> {
-    assign(&directory()?, key, preferred)
+    assign(&directory()?, key, None, preferred)
 }
-fn assign(dir: &Path, key: &[u8], preferred: u32) -> Result<u32> {
+/// Like [number_for], but a guest that had a number under `previous` keeps it
+/// under its new key, as when it starts to pair with a certificate.
+pub(crate) fn number_moving(key: &[u8], previous: &[u8], preferred: u32) -> Result<u32> {
+    assign(&directory()?, key, Some(previous), preferred)
+}
+fn assign(dir: &Path, key: &[u8], previous: Option<&[u8]>, preferred: u32) -> Result<u32> {
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -67,6 +72,7 @@ fn assign(dir: &Path, key: &[u8], preferred: u32) -> Result<u32> {
         .open(dir.join("allocation.lock"))?;
     lock.lock()?;
     let mut used = std::collections::BTreeSet::new();
+    let mut moved = None;
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.extension().is_none_or(|ext| ext != "guest") {
@@ -78,10 +84,21 @@ fn assign(dir: &Path, key: &[u8], preferred: u32) -> Result<u32> {
             .and_then(|v| v.parse::<u32>().ok())
             .context("Invalid guest number record")?;
         ensure!(n != 0, "Invalid guest number");
-        if fs::read(&path)? == key {
+        let held = fs::read(&path)?;
+        if held == key {
             return Ok(n);
         }
+        if previous.is_some_and(|p| p != key && held == p) {
+            moved = Some(n);
+        }
         used.insert(n);
+    }
+    if let Some(n) = moved {
+        let mut f = tempfile::NamedTempFile::new_in(dir)?;
+        f.write_all(key)?;
+        f.as_file().sync_all()?;
+        f.persist(dir.join(format!("{n}.guest")))?;
+        return Ok(n);
     }
     let n = if preferred > 0 && !used.contains(&preferred) {
         preferred
@@ -100,10 +117,22 @@ mod tests {
     fn assignments_survive_reordering_and_extend_past_nine() {
         let dir = tempfile::tempdir().unwrap();
         for n in 1..=12 {
-            assert_eq!(assign(dir.path(), &[n], 0).unwrap(), u32::from(n));
+            assert_eq!(assign(dir.path(), &[n], None, 0).unwrap(), u32::from(n));
         }
         for n in (1..=12).rev() {
-            assert_eq!(assign(dir.path(), &[n], 1).unwrap(), u32::from(n));
+            assert_eq!(assign(dir.path(), &[n], None, 1).unwrap(), u32::from(n));
         }
+    }
+    #[test]
+    fn a_guest_keeps_its_number_when_its_key_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(assign(dir.path(), b"old-id", None, 2).unwrap(), 2);
+        assert_eq!(assign(dir.path(), b"other", None, 0).unwrap(), 1);
+        assert_eq!(assign(dir.path(), b"cert", Some(b"old-id"), 3).unwrap(), 2);
+        assert_eq!(assign(dir.path(), b"cert", Some(b"old-id"), 3).unwrap(), 2);
+        // The old key no longer holds a number, so it is not reserved for ever.
+        assert_eq!(assign(dir.path(), b"old-id", None, 0).unwrap(), 3);
+        // An unknown previous key changes nothing.
+        assert_eq!(assign(dir.path(), b"new", Some(b"gone"), 0).unwrap(), 4);
     }
 }

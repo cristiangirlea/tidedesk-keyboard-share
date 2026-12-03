@@ -42,7 +42,8 @@ pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
-    #[cfg(windows)]
+    // Only a Windows host keeps listeners for guests that dial it again.
+    #[cfg(any(windows, test))]
     tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     Ok((server_endpoint(addr, tls)?, cert.to_vec()))
 }
@@ -80,11 +81,9 @@ pub(super) struct Wire {
     pub(super) limit: Duration,
 }
 impl Wire {
-    #[cfg(windows)]
     pub(super) fn local_port(&self) -> Result<u16> {
         Ok(self._endpoint.local_addr()?.port())
     }
-    #[cfg(windows)]
     pub(super) fn remote(&self) -> SocketAddr {
         self.conn.remote_address()
     }
@@ -210,8 +209,7 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
-    #[cfg(windows)]
-    if crate::login_pair::guest_certificate().is_ok() {
+    if crate::saved_host::offered_certificate().is_ok() {
         tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     }
     dial_tls(p.addr, tls, cancel)

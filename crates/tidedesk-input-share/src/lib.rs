@@ -14,6 +14,7 @@ pub mod login_pair;
 pub mod macos;
 mod quic;
 pub mod remembered;
+pub mod saved_host;
 pub mod session_output;
 #[cfg(windows)]
 pub mod windows;
@@ -23,7 +24,8 @@ use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+pub use rustls::pki_types::CertificateDer;
+use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use std::{
     collections::BTreeSet,
@@ -76,9 +78,9 @@ impl Mode {
     }
 }
 pub enum Notice {
-    #[cfg(windows)]
+    /// A guest that will dial this host again: its pinned folder, this host's address.
     LoginHost(std::path::PathBuf, SocketAddr, Mode),
-    #[cfg(windows)]
+    /// The host this guest may dial again: its certificate and address.
     LoginGuest(Vec<u8>, SocketAddr, Mode),
     Found(Peer),
     Compare(String, Mode, Sender<bool>),
@@ -530,9 +532,8 @@ fn receive(
     s.limit = IO;
     if s.numbered() {
         send(&mut s, &guest_numbers::local_id()?)?;
-        #[cfg(windows)]
         if s.protocol().as_deref() == Some(b"tidedesk-input/8") {
-            login_pair::guest(&mut s, tx, mode)?;
+            saved_host::guest(&mut s, tx, mode)?;
         }
         let n = u32::from_be_bytes(read::<4>(&mut s)?);
         ensure!(n != 0, "Invalid guest number");
@@ -645,17 +646,15 @@ fn send_inputs_numbered(
     s.limit = IO;
     if s.numbered() {
         let id = read::<32>(&mut s)?;
-        #[cfg(windows)]
         let login_cert = if s.protocol().as_deref() == Some(b"tidedesk-input/8") {
-            Some(login_pair::host(&mut s, tx, mode)?)
+            Some(saved_host::host(&mut s, tx, mode)?)
         } else {
             None
         };
-        #[cfg(windows)]
-        let id = login_cert.as_deref().unwrap_or(&id);
-        #[cfg(not(windows))]
-        let id = id.as_slice();
-        let n = guest_numbers::number_for(id, preferred)?;
+        let n = match login_cert.as_deref() {
+            Some(cert) => guest_numbers::number_moving(cert, &id, preferred)?,
+            None => guest_numbers::number_for(&id, preferred)?,
+        };
         send(&mut s, &n.to_be_bytes())?;
         tx.send(Notice::GuestNumber(n))?;
     }
