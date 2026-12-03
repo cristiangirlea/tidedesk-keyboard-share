@@ -155,7 +155,12 @@ fn main() -> anyhow::Result<()> {
     };
     let id = enrollment::identity(dir)?;
     let desktop = desktop::Desktop::default();
-    let address: std::net::SocketAddr = args[1].parse()?;
+    let granted: std::net::SocketAddr = args[1].parse()?;
+    // The host may have a new LAN address since the grant; the pin stays the trust.
+    // A saved address belongs to this approval of address and devices.
+    let approval = format!("{granted} {}", mode.0);
+    let last = remembered::last_address(dir, &peer, &approval);
+    let address = last.unwrap_or(granted);
     let number = address
         .port()
         .checked_sub(48371)
@@ -311,14 +316,21 @@ fn main() -> anyhow::Result<()> {
         desktop,
         selected: None,
     };
-    let result = remembered::connect(
-        address,
-        &id,
-        &peer,
+    let saved = remembered::SavedHost {
+        addresses: last.into_iter().chain([granted]).collect(),
+        identity: &id,
+        peer: &peer,
         mode,
+    };
+    let result = remembered::reconnect(
+        &saved,
         &tx,
         &Arc::new(AtomicBool::new(false)),
         &mut out,
+        |found| match remembered::keep_address(dir, &peer, &approval, found) {
+            Ok(()) => eprintln!("Paired host found at a new address"),
+            Err(e) => eprintln!("New host address not saved: {e:#}"),
+        },
     );
     // Logged before cleanup, whose USB/IP detach would otherwise end the process first.
     if let Err(e) = &result {
