@@ -4,6 +4,7 @@
 //! A host supplies [Input] events. A connecting peer supplies an [Output] implementation.
 //! Setting [Cancel] ends an operation. Each new connection requires fresh approval.
 pub mod enrollment;
+mod find;
 pub mod guest_numbers;
 pub mod hid;
 #[cfg(target_os = "linux")]
@@ -306,7 +307,7 @@ fn discover(targets: BTreeSet<Ipv4Addr>, tx: &Sender<Notice>, cancel: &Cancel) -
         check(cancel)?;
         if Instant::now() >= next {
             for destination in &targets {
-                let _ = sock.send_to(&probe, (*destination, PORT));
+                let _ = sock.send_to(&probe, (*destination, find::ANSWER_PORT));
             }
             next = Instant::now() + Duration::from_millis(500);
         }
@@ -570,33 +571,16 @@ pub fn host(
         open(preferred_port).or_else(|_| shared())?
     };
     let (ep, cert) = listener.as_ref();
-    let discovery =
-        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).context("Discovery port in use")?;
-    discovery.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let name = computer_name();
-    let msg = advert(ep.local_addr()?.port(), cert, &name);
-    let done = Arc::new(AtomicBool::new(false));
-    let flag = done.clone();
-    let worker = thread::spawn(move || {
-        let mut buf = [0; 513];
-        while !flag.load(Ordering::Acquire) {
-            if let Ok((512, SocketAddr::V4(a))) = discovery.recv_from(&mut buf)
-                && private(*a.ip())
-                && &buf[..4] == b"TKQ5"
-                && msg.len() <= 512
-            {
-                let _ = discovery.send_to(&msg, a);
-            }
-        }
-    });
+    let msg = advert(ep.local_addr()?.port(), cert, &computer_name());
+    let (answering, open) = find::answer(find::Answer::Advert(msg));
+    open?;
     let result = (|| {
         tx.send(Notice::Status(
             "Visible for two minutes. On the laptop choose Search hosts.".into(),
         ))?;
         quic::accept(ep.clone(), cancel)
     })();
-    done.store(true, Ordering::Release);
-    let _ = worker.join();
+    drop(answering);
     send_inputs_numbered(result?, tx, cancel, events, u32::try_from(slot + 1)?)
 }
 pub fn connect(

@@ -6,7 +6,7 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 
 - All computers must be on the same local network. Wi-Fi and Ethernet both work.
 - Mark the network as **private** on Windows (Settings → Network & internet → your network → Network profile type → Private). On a public network Windows blocks the app's ports, unless you choose **Allow this LAN** in the app.
-- A reserved address for the host in your router keeps saved connections working when the router restarts.
+- When the router gives a Windows host a new address, a Windows guest with sign-in access finds it again on its own. Other guests pair again (**Host a device** on the host, **Search hosts** on the guest); a reserved address for the host in your router avoids that.
 - Pairing shows the same three groups of four letters or digits on both screens. Approve only when they match.
 
 ## What works where (0.3.11 for Windows, 0.3.12 for Ubuntu and macOS)
@@ -94,6 +94,6 @@ After pairing with a Windows host, Keyboard Share remembers it: it starts when y
 ## Troubleshooting
 
 - **The guest cannot find the host:** make the network private on the Windows host, or choose **Allow this LAN** there. Choose **Host a device** again, since visibility lasts two minutes.
-- **Input stops after the host restarted:** Ubuntu and Mac guests paired with a Windows host, and Windows guests with sign-in access turned on, come back on their own within seconds. Other guests pair again. A guest that keeps waiting may be looking for the host at an old address: pair again, and reserve the host's address in your router.
+- **Input stops after the host restarted:** Ubuntu and Mac guests paired with a Windows host, and Windows guests with sign-in access turned on, come back on their own within seconds; Windows guests with sign-in access also when the host got a new address. Other guests pair again. An Ubuntu or Mac guest that keeps waiting may be looking for the host at an old address: pair again, and reserve the host's address in your router.
 - **Keys go to the wrong computer:** **Ctrl+Alt+0** on a Windows host (F12 on a Mac host) always returns control to the host.
 - **The sign-in screen does not respond on a Windows guest:** wait about 20 seconds after it appears; the first connection after boot can take that long. The guest's `worker.log` (see the Windows guest prompt) says what happened.

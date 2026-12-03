@@ -95,13 +95,35 @@ pub(super) fn outdated(app: &App) -> Option<String> {
     let (now, g) = (current()?, app.login_guest.as_ref()?);
     stale(&now, &g.authorization())
 }
+/// Whether Apply would change nothing: the same address, devices and host.
+fn applied(app: &App) -> bool {
+    same(
+        current().as_deref(),
+        app.login_guest
+            .as_ref()
+            .map(Grant::authorization)
+            .as_deref(),
+    )
+}
+fn same(now: Option<&str>, wanted: Option<&str>) -> bool {
+    match (now, wanted) {
+        (Some(now), Some(wanted)) => {
+            comparable(now).is_some_and(|now| Some(now) == comparable(wanted))
+        }
+        (now, None) => now.is_some(),
+        (None, Some(_)) => false,
+    }
+}
+/// The note leaves the address out: the guest finds its pinned host when the
+/// address changes, so only other devices or another host need a new approval.
 fn stale(now: &str, wanted: &str) -> Option<String> {
-    let (now, wanted) = (comparable(now), comparable(wanted)?);
+    let trust = |(_, mode, host): (String, u8, String)| (mode, host);
+    let (now, wanted) = (comparable(now).map(trust), comparable(wanted).map(trust)?);
     (now.as_ref() != Some(&wanted)).then(|| match now {
-        Some((_, old, _)) if old != wanted.1 => format!(
+        Some((old, _)) if old != wanted.0 => format!(
             "Windows sign-in still allows the {}. Choose Apply sign-in setting to allow the {} instead.",
             Mode(old).label(),
-            Mode(wanted.1).label()
+            Mode(wanted.0).label()
         ),
         _ => "Windows sign-in uses an earlier pairing. Choose Apply sign-in setting to update it."
             .into(),
@@ -169,8 +191,8 @@ pub(super) fn apply(app: &mut App) -> Result<()> {
         return Ok(());
     }
     let on = unsafe { SendDlgItemMessageW(app.hwnd, ALLOW, BM_GETCHECK, 0, 0) } != 0;
-    // A newer pairing changes the devices or host, so compare the whole authorization.
-    if on == enabled() && (!on || outdated(app).is_none()) {
+    // A newer pairing changes the devices, host or address, so compare all of it.
+    if on == enabled() && (!on || applied(app)) {
         // Say so, so an unchanged Apply is never mistaken for a saved change.
         app.text(
             STATUS,
@@ -298,10 +320,22 @@ mod tests {
         assert_eq!(stale(&format!("192.0.2.10:48372 3 {fp}"), &wanted), None);
         let fewer = stale(&grant(1).authorization(), &wanted).unwrap();
         assert!(fewer.contains("allows the keyboard.") && fewer.contains("keyboard and mouse"));
-        let moved = "192.0.2.10:48373 3 3082010a";
-        assert!(stale(moved, &wanted).unwrap().contains("earlier pairing"));
+        // A host with a new address needs no new approval; another host does.
+        assert_eq!(stale("192.0.2.55:48373 3 3082010a", &wanted), None);
+        let other = stale("192.0.2.10:48372 3 3082010b", &wanted).unwrap();
+        assert!(other.contains("earlier pairing"));
         assert!(stale("garbage", &wanted).is_some());
         assert!(comparable("192.0.2.10:48372 3 +f").is_none());
+        // Apply still writes a new address, though the note does not ask for it.
+        assert!(same(Some(&wanted), Some(&wanted)));
+        assert!(same(
+            Some(&format!("192.0.2.10:48372 3 {fp}")),
+            Some(&wanted)
+        ));
+        assert!(!same(Some("192.0.2.55:48373 3 3082010a"), Some(&wanted)));
+        assert!(!same(Some(&grant(1).authorization()), Some(&wanted)));
+        assert!(!same(None, Some(&wanted)));
+        assert!(same(Some(&wanted), None) && !same(None, None));
     }
     #[test]
     fn saved_pairing_round_trips() {
