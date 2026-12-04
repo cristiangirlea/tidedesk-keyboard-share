@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file. The format foll
 - A Windows host keeps a guest's number when the guest starts to reconnect on its own, instead of giving it a new one.
 - A Windows host replaces a guest's saved connection when the same computer pairs again, for example for the Ubuntu login screen, instead of keeping both.
 - Pairing again with the same host from a new address no longer marks the Windows sign-in setting as out of date.
+- Building the Microsoft Store package no longer needs a package version by hand: it comes from the app version, so 0.3.12 builds as 1.3.120.0. `-Rebuild` submits the same app version again, and `-PackageVersion` still sets one by hand.
 
 ### Fixed
 
