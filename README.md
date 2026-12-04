@@ -33,11 +33,13 @@ Run `cargo test --workspace --locked`. On Windows, build the MSI with `./packagi
 
 ### Build a Microsoft Store submission package
 
-On Windows x64, install the Windows SDK with MakeAppx. Run the following in PowerShell, setting the identity, publisher and publisher display name to the values assigned to **Keyboard Share** in Partner Center. Set the four-part package version for this submission, with a nonzero major and a final zero.
+On Windows x64, install the Windows SDK with MakeAppx. Run the following in PowerShell, setting the identity, publisher and publisher display name to the values assigned to **Keyboard Share** in Partner Center.
 
 ```powershell
-./packaging/native-msix.ps1 -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName -PackageVersion $packageVersion
+./packaging/native-msix.ps1 -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName
 ```
+
+The package version comes from the app version in `Cargo.toml`: X.Y.Z becomes (X+1).Y.(Z×10).0, so 0.3.12 is 1.3.120.0. To submit the same app version again, add `-Rebuild 1` (up to 9), which gives 1.3.121.0. `-PackageVersion` sets a version by hand instead.
 
 The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices.
 
