@@ -9,13 +9,13 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 - When the router gives a Windows host a new address, a Windows guest with sign-in access finds it again on its own. Other guests pair again (**Host a device** on the host, **Search hosts** on the guest); a reserved address for the host in your router avoids that.
 - Pairing shows the same three groups of four letters or digits on both screens. Approve only when they match.
 
-## What works where (0.3.11 for Windows, 0.3.12 for Ubuntu and macOS)
+## What works where (0.3.12)
 
 | | Windows | Ubuntu (Wayland) | macOS |
 |---|---|---|---|
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
-| Guest at the sign-in or login screen | Yes, Microsoft Store package | Not yet | Not yet |
+| Guest at the sign-in or login screen | Yes, Microsoft Store package | Yes, with a Windows host and the `.deb` | Not yet |
 | Reconnects on its own after a restart or update | With sign-in access on (Store package) | Yes, with a Windows host | Yes, with a Windows host |
 | Host before anyone signs in on it | No | No | No |
 
@@ -23,7 +23,7 @@ Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
 - Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
-- A Windows host 0.3.11 keeps up to three guests that reconnect on their own. Forget one on the host before pairing a fourth.
+- A Windows host keeps up to three guests that reconnect on their own. Forget one on the host before pairing a fourth.
 - A guest finds its host again at the address it was paired at. Reserve that address in your router.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
 - Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
@@ -73,9 +73,20 @@ If you pair again later, for example to add the mouse, Settings says that the si
 
 After pairing with a Windows host, Keyboard Share remembers it. It starts when you sign in and connects to that host on its own, also after the host or this computer restarts. The icon's menu offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** for another one, and **Forget** the host. GNOME may ask once more to allow remote interaction after you sign in.
 
+### Use the host at the Ubuntu login screen (optional)
+
+This needs the `.deb` package and a Windows host. It works after a restart, before anyone signs in, and in every session after that.
+
+1. Click the Keyboard Share icon and choose **Allow at the login screen…**, then **Pair for the login screen**.
+2. Pair with the host as above and compare the codes.
+3. Ubuntu asks for an administrator password. It allows only this host, pinned by its certificate.
+4. From then on a system service (`tidedesk-keyboard-share-login`) connects to the host and types through a virtual keyboard and mouse. The app no longer connects on its own, and GNOME no longer asks to allow remote interaction.
+
+To revoke access, choose **Turn off at the login screen** and approve with the administrator password. The service stops and forgets the host; pair again to use the host after sign-in. A Windows host 0.3.12 replaces this computer's earlier entry when you pair for the login screen. A 0.3.11 host keeps both entries under the same name, and **Forget** there may remove the login screen's entry: update the host instead.
+
 > **Prompt for your AI assistant (Ubuntu guest)**
 >
-> I use TideDesk Keyboard Share as a guest on this Ubuntu computer. Without installing or changing anything yourself, check and tell me: whether the session is Wayland (`echo $XDG_SESSION_TYPE`), whether `tidedesk-keyboard-share` is installed and running, whether `zenity` and `xdg-desktop-portal` are installed, and whether a GNOME AppIndicator extension is enabled (`gnome-extensions list --enabled`). If something is missing, give me the commands to run myself.
+> I use TideDesk Keyboard Share as a guest on this Ubuntu computer. Without installing or changing anything yourself, check and tell me: whether the session is Wayland (`echo $XDG_SESSION_TYPE`), whether `tidedesk-keyboard-share` is installed and running, whether `zenity` and `xdg-desktop-portal` are installed, and whether a GNOME AppIndicator extension is enabled (`gnome-extensions list --enabled`), and, if I use the host at the login screen, the state and last 20 log lines of the service (`systemctl status tidedesk-keyboard-share-login` and `journalctl -u tidedesk-keyboard-share-login -n 20`). If something is missing, give me the commands to run myself.
 
 ## macOS guest or host
 

@@ -33,6 +33,9 @@ pub(crate) fn send_cert(w: &mut impl Write, cert: &[u8]) -> Result<()> {
     send(w, &u16::try_from(cert.len())?.to_be_bytes())?;
     send(w, cert)
 }
+pub fn check_certificate(cert: &[u8]) -> Result<()> {
+    valid_cert(cert)
+}
 fn valid_cert(cert: &[u8]) -> Result<()> {
     ensure!((1..=MAX_CERT).contains(&cert.len()), "Invalid certificate");
     RootCertStore::empty().add(CertificateDer::from(cert))?;
@@ -222,8 +225,13 @@ pub(crate) fn offered_certificate() -> Result<Vec<u8>> {
 }
 
 // Only called after bilateral approval on the established pairing channel.
-pub(crate) fn guest(w: &mut quic::Wire, tx: &Sender<Notice>, mode: Mode) -> Result<()> {
-    send_cert(w, &offered_certificate()?)?;
+pub(crate) fn guest(
+    w: &mut quic::Wire,
+    offer: &[u8],
+    tx: &Sender<Notice>,
+    mode: Mode,
+) -> Result<()> {
+    send_cert(w, offer)?;
     let cert = receive_cert(w)?;
     tx.send(Notice::LoginGuest(cert, w.remote(), mode))?;
     Ok(())

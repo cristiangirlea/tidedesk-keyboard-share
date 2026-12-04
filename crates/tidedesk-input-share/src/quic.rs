@@ -206,7 +206,8 @@ pub(super) fn accept(ep: Endpoint, cancel: &Cancel) -> Result<Wire> {
         limit: IO,
     })
 }
-pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
+/// `offer_saved` asks to swap certificates, so the guest can dial the host again.
+pub(super) fn dial(p: &Peer, cancel: &Cancel, offer_saved: bool) -> Result<Wire> {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(p.cert.clone()))?;
     let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
@@ -217,7 +218,7 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
-    if crate::saved_host::offered_certificate().is_ok() {
+    if offer_saved {
         tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     }
     dial_tls(p.addr, tls, cancel)

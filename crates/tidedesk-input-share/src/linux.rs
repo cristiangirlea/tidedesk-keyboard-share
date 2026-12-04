@@ -7,6 +7,8 @@ use ashpd::desktop::{
 };
 use tokio::runtime::{Builder, Runtime};
 
+pub mod uinput;
+
 pub struct LinuxOutput {
     portal: RemoteDesktop,
     session: Session<RemoteDesktop>,

@@ -132,6 +132,28 @@ fn save_in(dir: &Path, saved: &Saved) -> Result<()> {
     Ok(())
 }
 
+/// The listeners a new pairing replaces: the same pinned guest, or the same
+/// computer at the same address under a new identity.
+fn replaced(listeners: &[Saved], new: &Saved) -> Vec<usize> {
+    listeners
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.dir == new.dir || l.name == new.name)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// A guest paired again under a new identity, such as its login-screen service,
+/// replaces its old one: the old identity may no longer connect.
+fn retire(old: &Saved, new: &Saved, records: &Path) {
+    if old.dir != new.dir {
+        let _ = network::enrollment::forget(&old.dir);
+        if let Some(file) = old.file(records) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
 struct Running {
     updates: mpsc::Receiver<Notice>,
     events: mpsc::SyncSender<Input>,
@@ -201,9 +223,13 @@ impl App {
         {
             self.text(STATUS, &format!("Sign-in guest not saved: {e:#}"));
         }
-        if let Some(i) = self.listeners.iter().position(|l| l.saved.dir == saved.dir) {
-            self.listeners[i].stop();
-            self.listeners.remove(i);
+        let saved_list: Vec<_> = self.listeners.iter().map(|l| l.saved.clone()).collect();
+        for i in replaced(&saved_list, &saved).into_iter().rev() {
+            let mut old = self.listeners.remove(i);
+            old.stop();
+            if let Some(dir) = records() {
+                retire(&old.saved, &saved, &dir);
+            }
         }
         self.listeners.push(Listener::new(saved));
     }
@@ -325,6 +351,55 @@ mod tests {
             elsewhere[1] = dir.to_owned();
             assert!(Saved::parse(&elsewhere, peers).is_err(), "{dir}");
         }
+    }
+    #[test]
+    fn a_guest_paired_again_replaces_its_old_listener() {
+        let peers = Path::new(PEERS);
+        let laptop = Saved::parse(&args(48372, "Laptop (192.168.1.30)"), peers).unwrap();
+        let mut desk = laptop.clone();
+        desk.dir = PathBuf::from(guest('b'));
+        desk.name = "Desk (192.168.1.31)".into();
+        let mut service = laptop.clone();
+        service.dir = PathBuf::from(guest('c'));
+        let all = [laptop.clone(), desk.clone()];
+        assert_eq!(replaced(&all, &laptop), [0], "same identity");
+        assert_eq!(replaced(&all, &service), [0], "same computer, new identity");
+        let mut stranger = service.clone();
+        stranger.name = "Other (192.168.1.40)".into();
+        assert!(replaced(&all, &stranger).is_empty());
+    }
+    #[test]
+    fn a_replaced_identity_is_forgotten_and_the_same_one_kept() {
+        let base = tempfile::tempdir().unwrap();
+        let peers = base.path().join("Login peers");
+        let records = base.path().join("Sign-in guests");
+        let peer_cert = tempfile::tempdir().unwrap();
+        let cert = network::enrollment::identity(peer_cert.path())
+            .unwrap()
+            .certificate;
+        let make = |c: char| {
+            let mut a = args(48372, "Laptop (192.168.1.30)");
+            a[1] = peers
+                .join(c.to_string().repeat(64))
+                .to_string_lossy()
+                .into_owned();
+            let s = Saved::parse(&a, &peers).unwrap();
+            std::fs::create_dir_all(&s.dir).unwrap();
+            network::enrollment::enroll(&s.dir, cert.as_ref()).unwrap();
+            save_in(&records, &s).unwrap();
+            s
+        };
+        let (app, service) = (make('a'), make('c'));
+        retire(&app, &app, &records);
+        assert!(
+            network::enrollment::peer(&app.dir).is_ok(),
+            "same identity kept"
+        );
+        retire(&app, &service, &records);
+        assert!(network::enrollment::peer(&app.dir).is_err());
+        assert!(!app.file(&records).unwrap().exists());
+        assert!(network::enrollment::peer(&service.dir).is_ok());
+        assert!(service.file(&records).unwrap().exists());
     }
     #[test]
     fn listeners_prefer_the_saved_port_and_never_take_the_pairing_port() {
