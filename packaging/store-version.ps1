@@ -5,12 +5,12 @@ param(
 $ErrorActionPreference = 'Stop'
 # The Store needs a nonzero major and a final zero, and each submission must be higher than the
 # last one, so app version X.Y.Z (any preview suffix dropped) becomes (X+1).Y.(Z*10+Rebuild).0.
-# The last hand-picked submission was 1.3.36.0; 0.3.12 maps to 1.3.120.0.
 if (!$AppVersion) {
     Set-Location (Split-Path $PSScriptRoot)
     $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE) { throw 'Could not read the app version from Cargo.toml.' }
     $AppVersion = ($meta.packages | Where-Object name -eq 'tidedesk-keyboard-share').version
+    if (!$AppVersion) { throw 'Package tidedesk-keyboard-share not found in cargo metadata.' }
 }
 if ($AppVersion -notmatch '^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]*)?$') {
     throw "Not a semantic version: '$AppVersion'."
