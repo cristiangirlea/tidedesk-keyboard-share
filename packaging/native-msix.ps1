@@ -2,12 +2,15 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9.-]{3,50}$')][string]$IdentityName,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Publisher,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PublisherDisplayName,
-    [Parameter(Mandatory)][version]$PackageVersion,
+    [version]$PackageVersion,
+    [ValidateRange(0,9)][int]$Rebuild = 0,
     [string]$MakeAppx
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
-if ($PackageVersion.Major -lt 1 -or $PackageVersion.Revision -ne 0 -or
+if (!$PackageVersion) { $PackageVersion = & "$PSScriptRoot/store-version.ps1" -Rebuild $Rebuild }
+elseif ($Rebuild) { throw 'Pass either -PackageVersion or -Rebuild, not both.' }
+if ($PackageVersion.Major -lt 1 -or $PackageVersion.Build -lt 0 -or $PackageVersion.Revision -ne 0 -or
     ($PackageVersion.ToString().Split('.') | Where-Object { [int]$_ -gt 65535 })) {
     throw 'Use a four-part Store version with nonzero major, final zero, and components <= 65535.'
 }
