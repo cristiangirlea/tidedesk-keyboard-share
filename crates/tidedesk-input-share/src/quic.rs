@@ -42,7 +42,8 @@ pub(super) fn listener(addr: SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
-    #[cfg(windows)]
+    // Only a Windows host keeps listeners for guests that dial it again.
+    #[cfg(any(windows, test))]
     tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     Ok((server_endpoint(addr, tls)?, cert.to_vec()))
 }
@@ -82,11 +83,9 @@ pub(super) struct Wire {
     pub(super) limit: Duration,
 }
 impl Wire {
-    #[cfg(windows)]
     pub(super) fn local_port(&self) -> Result<u16> {
         Ok(self._endpoint.local_addr()?.port())
     }
-    #[cfg(windows)]
     pub(super) fn remote(&self) -> SocketAddr {
         self.conn.remote_address()
     }
@@ -207,7 +206,8 @@ pub(super) fn accept(ep: Endpoint, cancel: &Cancel) -> Result<Wire> {
         limit: IO,
     })
 }
-pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
+/// `offer_saved` asks to swap certificates, so the guest can dial the host again.
+pub(super) fn dial(p: &Peer, cancel: &Cancel, offer_saved: bool) -> Result<Wire> {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(p.cert.clone()))?;
     let mut tls = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
@@ -218,8 +218,7 @@ pub(super) fn dial(p: &Peer, cancel: &Cancel) -> Result<Wire> {
         b"tidedesk-input/6".to_vec(),
         ALPN.to_vec(),
     ];
-    #[cfg(windows)]
-    if crate::login_pair::guest_certificate().is_ok() {
+    if offer_saved {
         tls.alpn_protocols.insert(0, b"tidedesk-input/8".to_vec());
     }
     dial_tls(p.addr, tls, cancel)

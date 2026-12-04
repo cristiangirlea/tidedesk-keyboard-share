@@ -5,7 +5,7 @@ resolver = "3"
 
 [package]
 name = "tidedesk-keyboard-share"
-version = "0.3.11"
+version = "0.3.12"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -36,3 +36,5 @@ winresource = { version = "0.1.34", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.6", features = ["blocking"] }
+libc = "0.2"
+tempfile = "3"

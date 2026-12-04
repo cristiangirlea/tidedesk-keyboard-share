@@ -245,7 +245,9 @@ pub fn hosts_sign_in_guests(app_dir: &std::path::Path) -> bool {
 
 pub fn guest_certificate() -> Result<Vec<u8>> {
     #[cfg(test)]
-    let bytes = enrollment::identity(test_dir())?.certificate.to_vec();
+    let bytes = enrollment::identity(crate::saved_host::test_dir())?
+        .certificate
+        .to_vec();
     #[cfg(not(test))]
     let bytes = if packaged() {
         service_key(false)?
@@ -261,61 +263,4 @@ pub fn guest_certificate() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-#[cfg(test)]
-fn test_dir() -> &'static std::path::Path {
-    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
-}
-
-pub fn fingerprint(cert: &[u8]) -> String {
-    digest::digest(&digest::SHA256, cert)
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-fn receive_cert(w: &mut quic::Wire) -> Result<Vec<u8>> {
-    let n = usize::from(u16::from_be_bytes(read::<2>(w)?));
-    ensure!((1..=4096).contains(&n), "Invalid peer certificate length");
-    let mut cert = vec![0; n];
-    w.read_exact(&mut cert)?;
-    RootCertStore::empty().add(CertificateDer::from(cert.as_slice()))?;
-    Ok(cert)
-}
-fn send_cert(w: &mut quic::Wire, cert: &[u8]) -> Result<()> {
-    send(w, &u16::try_from(cert.len())?.to_be_bytes())?;
-    send(w, cert)
-}
-
-// Only called after bilateral approval on the established pairing channel.
-pub(super) fn guest(w: &mut quic::Wire, tx: &Sender<Notice>, mode: Mode) -> Result<()> {
-    send_cert(w, &guest_certificate()?)?;
-    let cert = receive_cert(w)?;
-    tx.send(Notice::LoginGuest(cert, w.remote(), mode))?;
-    Ok(())
-}
-pub(super) fn host(w: &mut quic::Wire, tx: &Sender<Notice>, mode: Mode) -> Result<Vec<u8>> {
-    let cert = receive_cert(w)?;
-    #[cfg(test)]
-    let base = test_dir().to_owned();
-    #[cfg(not(test))]
-    let base =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Local profile unavailable")?);
-    let dir = base
-        .join("TideDesk Keyboard Share")
-        .join("Login peers")
-        .join(fingerprint(&cert));
-    fs::create_dir_all(&dir)?;
-    let id = enrollment::identity(&dir)?;
-    enrollment::enroll(&dir, &cert)?;
-    send_cert(w, id.certificate.as_ref())?;
-    let route = UdpSocket::bind("0.0.0.0:0")?;
-    route.connect(w.remote())?;
-    tx.send(Notice::LoginHost(
-        dir,
-        SocketAddr::new(route.local_addr()?.ip(), w.local_port()?),
-        mode,
-    ))?;
-    Ok(cert)
-}
+pub use crate::saved_host::fingerprint;

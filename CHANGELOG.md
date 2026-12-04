@@ -5,13 +5,22 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- A Windows guest with sign-in access finds its host again when the router gives the host a new address. It asks the local network for the host that keeps its sign-in connection, connects only when the host's paired certificate matches, and keeps the new address without asking for administrator approval again. With a Windows host on this version, such a guest no longer needs a reserved address for the host in the router.
+- Ubuntu and Mac guests paired with a Windows host remember it and reconnect on their own after the host or the guest restarts or updates. Keyboard Share starts with the guest at sign-in, and its menu offers Stop reconnecting, Reconnect, Pair with a host and Forget.
+- On Ubuntu, Keyboard Share keeps the desktop's permission to control input across reconnects, and asks GNOME to remember it for the next sign-in.
+- An Ubuntu guest can let its paired Windows host type and move the mouse at the login screen, before anyone signs in. Access starts off, needs an administrator password, accepts only that host's certificate, and can be turned off again from the panel icon.
 
 ### Changed
 
+- On Ubuntu and macOS, **Connect** in the panel and menu bar icon is now **Pair with a host…**.
+- A Windows host keeps a guest's number when the guest starts to reconnect on its own, instead of giving it a new one.
+- A Windows host replaces a guest's saved connection when the same computer pairs again, for example for the Ubuntu login screen, instead of keeping both.
 - Pairing again with the same host from a new address no longer marks the Windows sign-in setting as out of date.
+
+### Fixed
+
+- A Windows guest with sign-in access finds its host again when the router gives the host a new address. It asks the local network for the host that keeps its sign-in connection, connects only when the host's paired certificate matches, and keeps the new address without asking for administrator approval again. With a Windows host on this version, such a guest no longer needs a reserved address for the host in the router.
 
 ## [0.3.11-preview.1] - 2026-12-01
 

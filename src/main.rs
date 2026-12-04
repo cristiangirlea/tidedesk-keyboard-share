@@ -9,6 +9,14 @@ fn main() {
 mod linux;
 #[cfg(target_os = "linux")]
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = linux::login::command(&args) {
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(error) = linux::run() {
         eprintln!("{error:#}");
         linux::show_error(&error);

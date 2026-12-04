@@ -862,6 +862,7 @@ dependencies = [
  "ashpd",
  "core-graphics",
  "if-addrs",
+ "libc",
  "quinn",
  "rcgen",
  "ring",
@@ -878,12 +879,13 @@ dependencies = [
 
 [[package]]
 name = "tidedesk-keyboard-share"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "anyhow",
  "cc",
  "if-addrs",
  "ksni",
+ "libc",
  "tempfile",
  "tidedesk-input-share",
  "windows-sys 0.59.0",
