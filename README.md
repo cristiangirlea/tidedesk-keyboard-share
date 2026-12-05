@@ -14,10 +14,38 @@ Use one keyboard on computers connected to the same local network. Leave the key
 | --- | --- | --- |
 | Windows x64 | [Windows MSI](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/TideDesk-Keyboard-Share-Windows-x64-0.3.12-preview.1.msi) | Host or receiver |
 | Ubuntu Wayland amd64 | [Ubuntu Debian package](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/tidedesk-keyboard-share_0.3.12.preview1_amd64.deb) | Receiver |
-| Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.12-preview.1.pkg) | Host or receiver |
-| Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.12-preview.1.pkg) | Host or receiver, not yet tested on an Intel Mac |
+| Mac with Apple silicon | [macOS arm64 installer 0.3.10](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver; 0.3.12 follows once tested |
+| Mac with Intel | [macOS amd64 installer 0.3.10](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.10-preview.1.pkg) | Host or receiver, not yet tested on an Intel Mac |
 
-Preview 0.3.12 lets Ubuntu and Mac guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
+Preview 0.3.12 lets Ubuntu guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Mac packages stay at 0.3.10 until 0.3.12 has been tested on a Mac; 0.3.10 pairs with a 0.3.12 host but does not reconnect on its own. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
+
+## Status
+
+**Works now (tested on real computers)**
+- A Windows host shares its keyboard and mouse with Windows, Ubuntu and Mac guests, each on its own Ctrl+Alt+1–9 shortcut; Ctrl+Alt+0 returns to the host (tested on 0.3.11; on 0.3.12 with an Ubuntu guest).
+- An Ubuntu guest's login-screen service reconnects to its Windows host on its own after the service or the computer restarts.
+- A Windows host types at the Ubuntu login screen, after a logout or a restart.
+- A Windows guest at the Windows sign-in screen, which reconnects on its own and finds a host whose address changed (tested on 0.3.11 test builds). It needs the Microsoft Store package, not published yet.
+- A Mac host (0.3.10) shares its keyboard and mouse with a guest that pairs each time.
+
+**Works, not yet tested on real computers**
+- The Ubuntu desktop app reconnecting on its own after it or the host restarts.
+- A 0.3.10 Mac guest pairing with a 0.3.12 Windows host.
+- Mac guests reconnecting on their own: in the code, packages follow once tested on a Mac.
+- From the MSI, Settings greys out sign-in access, which needs the Store package.
+
+**Not yet**
+- Ubuntu as a host, before or after login.
+- A Windows or Mac host before someone signs in on it.
+- A Mac guest at its login screen.
+- The disk-encryption password asked before the Ubuntu login screen: type it on that computer.
+
+**In development**
+- [Right Shift does nothing on an Ubuntu guest](https://github.com/cristiangirlea/tidedesk-keyboard-share/issues/30).
+- [The Ubuntu panel icon is missing after a restart when only login-screen access is on](https://github.com/cristiangirlea/tidedesk-keyboard-share/issues/32).
+- [Ubuntu as a host, also before anyone logs in](https://github.com/cristiangirlea/tidedesk-keyboard-share/issues/31).
+
+The [open issues](https://github.com/cristiangirlea/tidedesk-keyboard-share/issues) list the rest. The setup guide has the full table of [what works where](docs/setup.md#what-works-where-0312).
 
 **[Setup guide for Windows, Ubuntu and macOS](docs/setup.md)**: what to install and allow on each system, what works where, the known limitations, and prompts for an AI assistant to check a setup.
 
