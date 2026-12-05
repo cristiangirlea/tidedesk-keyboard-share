@@ -180,6 +180,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn right_shift_from_the_wire_is_right_shift() {
+        let wire = Input::Key(0x136, true).encode();
+        let Input::Key(scan, _) = Input::decode(wire, Mode(1)).unwrap() else {
+            panic!("not a key")
+        };
+        assert_eq!(keycode(scan), Some(54));
+        assert_eq!(keycode(0x2a), Some(42));
+    }
+
+    #[test]
     fn only_a_cancelled_question_counts_as_declined() {
         use ashpd::desktop::ResponseError;
         let cancelled = anyhow::Error::from(ashpd::Error::Response(ResponseError::Cancelled));
