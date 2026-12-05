@@ -59,7 +59,7 @@ On macOS, run the capture policy test with `clang -fobjc-arc -Wall -Werror tests
 
 In the Windows app, open **Settings** on the host and select a paired computer. Assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9 and choose whether the mouse goes along, then select **Save settings**. The keyboard always moves with the shortcut. **Ctrl+Alt+M** turns the mouse on or off for the computer you are controlling; while it is off, the mouse stays on the host. **Ctrl+Alt+0** always returns control to the host.
 
-Saved preferences identify a computer by its guest number and displayed name. A guest that reconnects on its own (see [What works where](docs/setup.md#what-works-where-0312)) needs no new code comparison; other guests pair again and compare codes. Settings can enable only the devices approved when the guest paired. **Forget** removes the saved profile and disconnects that computer if it is online.
+Saved preferences identify a computer by its guest number and displayed name. From 0.3.12, a guest that reconnects on its own (see [What works where](docs/setup.md#what-works-where-0312)) needs no new code comparison; other guests pair again and compare codes. Settings can enable only the devices approved when the guest paired. **Forget** removes the saved profile and disconnects that computer if it is online.
 
 Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Install 0.3.8 on every computer in a session.
 
