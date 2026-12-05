@@ -8,6 +8,6 @@ This policy covers the native TideDesk Keyboard Share desktop app. You can use i
 
 **Storage and recipients.** The app processes input events in memory. It does not keep a typing history or send your input, computer names or network addresses to TideDesk. There is no relay, advertising or analytics service in the native app. The application that receives your typing on the other computer can store it according to its own settings.
 
-The Windows host stores computer names, local addresses and routing preferences locally when you save a computer in Settings. Choose Forget to remove its saved preferences. Each new connection requires approval on both screens.
+The Windows host stores computer names, local addresses and routing preferences locally when you save a computer in Settings. Choose Forget to remove its saved preferences. Each pairing requires approval on both screens; a paired guest that reconnects on its own needs none.
 
 **Questions.** Email [support@tidedesk.app](mailto:support@tidedesk.app) about privacy or the handling of a support request.
