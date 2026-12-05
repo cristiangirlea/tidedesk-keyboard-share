@@ -15,22 +15,22 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 |---|---|---|---|
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
-| Guest at the sign-in or login screen | Yes, Microsoft Store package | Yes, with a Windows host and the `.deb` | Not yet |
-| Reconnects on its own after a restart or update | With sign-in access on (Store package) | Yes, with a Windows host | Yes, with a Windows host |
+| Guest at the sign-in or login screen | Yes, Microsoft Store package (coming) | Yes, with a Windows host and the `.deb` | Not yet |
+| Reconnects on its own after a restart or update | With sign-in access on (Store package, coming) | Yes, with a Windows host | Yes, with a Windows host |
 | Host before anyone signs in on it | No | No | No |
 
 Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
-- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
+- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (Microsoft Store package, not yet published). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
 - A Windows host keeps up to three guests that reconnect on their own. Forget one on the host before pairing a fourth.
-- A guest finds its host again at the address it was paired at. Reserve that address in your router.
+- An Ubuntu or Mac guest finds its host again at the address it was paired at. Reserve that address in your router. A Windows guest with sign-in access also finds a host whose address changed.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
 - Typing a password while the keyboard is routed sends it to the guest. That is what you want at a guest's sign-in screen; keep it in mind otherwise.
 
 ## Windows host
 
-1. Install Keyboard Share (Microsoft Store package or the MSI from the releases page).
+1. Install Keyboard Share with the MSI from the releases page. A Microsoft Store package is coming.
 2. Open it. On the first start Windows may ask whether the app may use the network: allow **private networks**.
 3. Choose **This computer → Host a device**. The PC is visible for two minutes. Pair each guest (see the guest sections).
 4. Use the computer's shortcut, **Ctrl+Alt+1** to **Ctrl+Alt+9**, to move the keyboard and mouse to a guest. **Ctrl+Alt+0** brings them back.
@@ -50,7 +50,7 @@ If guests cannot find the host, check that the network is private, or choose **A
 
 ### Use the host at the Windows sign-in screen (optional)
 
-This needs the **Microsoft Store package** on the guest. It works after a restart, before anyone signs in on the guest.
+This needs the **Microsoft Store package** on the guest, which is not published yet; the MSI does not include the sign-in service. It works after a restart, before anyone signs in on the guest.
 
 1. In the guest's **Settings**, tick **Allow paired host at Windows sign-in** and choose **Apply sign-in setting**.
 2. The first time, Keyboard Share offers the free **USBip-win2** driver it includes. Install it and restart if the installer asks, then choose **Apply** again.

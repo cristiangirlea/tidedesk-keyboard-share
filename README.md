@@ -17,7 +17,7 @@ Use one keyboard on computers connected to the same local network. Leave the key
 | Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver |
 | Mac with Intel | [Earlier macOS Intel receiver](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.8-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.8-preview.1.pkg) | Receiver |
 
-Preview 0.3.12 lets Ubuntu and Mac guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen; until its packages are published, the downloads above are the latest ones, and they pair with each other. Preview 0.3.10 also includes an Intel Mac package for testing; its payload was cross-built and checked on Apple silicon. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
+Preview 0.3.12 lets Ubuntu and Mac guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen; until its packages are published, the downloads above are the latest ones, and they pair with each other. Preview 0.3.10 also includes an Intel Mac package for testing; its payload was cross-built and checked on Apple silicon. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
 
 **[Setup guide for Windows, Ubuntu and macOS](docs/setup.md)**: what to install and allow on each system, what works where, the known limitations, and prompts for an AI assistant to check a setup.
 
@@ -59,7 +59,7 @@ On macOS, run the capture policy test with `clang -fobjc-arc -Wall -Werror tests
 
 In the Windows app, open **Settings** on the host and select a paired computer. Assign a shortcut from Ctrl+Alt+1 through Ctrl+Alt+9 and choose whether the mouse goes along, then select **Save settings**. The keyboard always moves with the shortcut. **Ctrl+Alt+M** turns the mouse on or off for the computer you are controlling; while it is off, the mouse stays on the host. **Ctrl+Alt+0** always returns control to the host.
 
-Saved preferences identify a computer by its displayed name and local address. Pair again if the address changes. Each connection requires a new code comparison, and settings can enable only the devices approved for that connection. **Forget** removes the saved profile and disconnects that computer if it is online.
+Saved preferences identify a computer by its guest number and displayed name. A guest that reconnects on its own (see [What works where](docs/setup.md#what-works-where-0312)) needs no new code comparison; other guests pair again and compare codes. Settings can enable only the devices approved when the guest paired. **Forget** removes the saved profile and disconnects that computer if it is online.
 
 Version 0.3.8 uses a new pairing protocol. Update both ends before pairing. Install 0.3.8 on every computer in a session.
 
