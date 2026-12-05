@@ -133,7 +133,7 @@ impl Input {
             6 if a == 0 && b == 0 => Self::Activate,
             1 if a == 0 && b == 0 => Self::Release,
             2 if mode.keys() && b <= 1 && (1..=0x7f).contains(&(a & 255)) && (a >> 8) <= 1 => {
-                Self::Key(a, b == 1)
+                Self::Key(key_code(a & 255, a >> 8 == 1), b == 1)
             }
             3 if mode.mouse() => Self::Move(a as i16, b as i16),
             4 if mode.mouse() && a < 3 && b <= 1 => Self::Button(a as u8, b == 1),
@@ -142,6 +142,18 @@ impl Input {
         })
     }
 }
+const RIGHT_SHIFT: u16 = 0x36;
+
+/// The wire code for a PC/AT set 1 scan code: 256 marks an extended key.
+/// Windows' keyboard hook reports right Shift as extended, but no key map does.
+pub fn key_code(scan: u16, extended: bool) -> u16 {
+    if extended && scan != RIGHT_SHIFT {
+        scan | 0x100
+    } else {
+        scan
+    }
+}
+
 pub trait Output {
     fn guest_number(&mut self, _number: u32) {}
     fn idle(&mut self) -> Result<()> {

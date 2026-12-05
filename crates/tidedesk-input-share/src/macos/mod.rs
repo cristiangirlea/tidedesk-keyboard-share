@@ -130,3 +130,18 @@ impl Output for MacOutput {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn right_shift_maps_both_ways() {
+        let wire = Input::Key(0x136, true).encode();
+        let Input::Key(scan, _) = Input::decode(wire, crate::Mode(1)).unwrap() else {
+            panic!("not a key")
+        };
+        assert_eq!(keys::keycode(scan), Some(0x3C));
+        assert_eq!(scan_code(0x3C), Some(0x36));
+    }
+}

@@ -244,12 +244,7 @@ unsafe extern "system" fn key(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if (1..=127).contains(&k.scanCode) {
                     a.emit(Input::Key(
-                        k.scanCode as u16
-                            | if k.flags & LLKHF_EXTENDED != 0 {
-                                256
-                            } else {
-                                0
-                            },
+                        network::key_code(k.scanCode as u16, k.flags & LLKHF_EXTENDED != 0),
                         down,
                     ));
                 }
