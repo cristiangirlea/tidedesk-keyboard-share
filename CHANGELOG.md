@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - A Windows guest with sign-in access finds its host again when the router gives the host a new address. It asks the local network for the host that keeps its sign-in connection, connects only when the host's paired certificate matches, and keeps the new address without asking for administrator approval again. With a Windows host on this version, such a guest no longer needs a reserved address for the host in the router.
+- Installed from the MSI, Windows Settings no longer offers sign-in access that ends in a "file not found" error. The option is greyed out and says it needs the Microsoft Store package, which includes the sign-in service.
 
 ## [0.3.11-preview.1] - 2026-12-01
 
