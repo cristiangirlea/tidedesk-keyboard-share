@@ -93,11 +93,7 @@ pub(super) unsafe fn controls(w: HWND, font: HFONT, button: &impl Fn(i32, &str, 
         button(POINTER, "Mouse", BS_AUTOCHECKBOX as u32);
         button(SAVE, "Save settings", 0);
         button(FORGET, "Forget", 0);
-        button(
-            login::ALLOW,
-            "Allow paired host at Windows sign-in",
-            BS_AUTOCHECKBOX as u32,
-        );
+        button(login::ALLOW, login::ALLOW_LABEL, BS_AUTOCHECKBOX as u32);
         button(login::APPLY, "Apply sign-in setting", 0);
     }
 }

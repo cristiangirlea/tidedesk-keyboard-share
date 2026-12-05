@@ -92,6 +92,8 @@ fn ensure_hex(s: &str) -> Option<()> {
 }
 /// Says so when sign-in still uses an older pairing's devices or host.
 pub(super) fn outdated(app: &App) -> Option<String> {
+    // Without the receiver Apply is disabled, so never ask for it.
+    receiver()?;
     let (now, g) = (current()?, app.login_guest.as_ref()?);
     stale(&now, &g.authorization())
 }
@@ -172,12 +174,31 @@ fn offer_driver(app: &App) {
         }
     }
 }
+pub(super) const ALLOW_LABEL: &str = "Allow paired host at Windows sign-in";
+const MISSING_LABEL: &str = "Sign-in access needs the Microsoft Store package";
+// The MSI does not install the sign-in service, so its absence must not reach Apply.
+fn receiver_in(dir: &std::path::Path) -> Option<PathBuf> {
+    Some(dir.join("LoginReceiver.exe")).filter(|p| p.is_file())
+}
+fn receiver() -> Option<PathBuf> {
+    receiver_in(&network::login_pair::helper_dir().ok()?)
+}
 pub(super) fn refresh(app: &App) {
     if app.login_change.is_some() {
         app.enabled(ALLOW, false);
         app.enabled(APPLY, false);
         return;
     }
+    if receiver().is_none() {
+        app.text(ALLOW, MISSING_LABEL);
+        app.enabled(ALLOW, false);
+        app.enabled(APPLY, false);
+        unsafe {
+            SendDlgItemMessageW(app.hwnd, ALLOW, BM_SETCHECK, 0, 0);
+        }
+        return;
+    }
+    app.text(ALLOW, ALLOW_LABEL);
     let on = enabled();
     app.enabled(ALLOW, on || app.login_guest.is_some());
     app.enabled(APPLY, on || app.login_guest.is_some());
@@ -190,6 +211,7 @@ pub(super) fn apply(app: &mut App) -> Result<()> {
     if app.login_change.is_some() {
         return Ok(());
     }
+    let path = receiver().context(MISSING_LABEL)?;
     let on = unsafe { SendDlgItemMessageW(app.hwnd, ALLOW, BM_GETCHECK, 0, 0) } != 0;
     // A newer pairing changes the devices, host or address, so compare all of it.
     if on == enabled() && (!on || applied(app)) {
@@ -240,7 +262,6 @@ pub(super) fn apply(app: &mut App) -> Result<()> {
     } else {
         "disable".into()
     };
-    let path = network::login_pair::helper_dir()?.join("LoginReceiver.exe");
     let file = wide(path.to_str().context("Invalid receiver path")?);
     let verb = wide("runas");
     let args = wide(&args);
@@ -267,8 +288,8 @@ pub(super) fn apply(app: &mut App) -> Result<()> {
 
 // The startup task only runs at sign-in, so the first grant starts the desktop agent here.
 fn start_agent() {
-    if let Ok(dir) = network::login_pair::helper_dir() {
-        let _ = std::process::Command::new(dir.join("LoginReceiver.exe")).spawn();
+    if let Some(path) = receiver() {
+        let _ = std::process::Command::new(path).spawn();
     }
 }
 pub(super) fn poll(app: &mut App) {
@@ -336,6 +357,23 @@ mod tests {
         assert!(!same(Some(&grant(1).authorization()), Some(&wanted)));
         assert!(!same(None, Some(&wanted)));
         assert!(same(Some(&wanted), None) && !same(None, None));
+    }
+    #[test]
+    fn sign_in_needs_the_installed_receiver() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(receiver_in(dir.path()), None);
+        std::fs::create_dir(dir.path().join("LoginReceiver.exe")).unwrap();
+        assert_eq!(
+            receiver_in(dir.path()),
+            None,
+            "a folder is not the receiver"
+        );
+        std::fs::remove_dir(dir.path().join("LoginReceiver.exe")).unwrap();
+        std::fs::write(dir.path().join("LoginReceiver.exe"), b"").unwrap();
+        assert_eq!(
+            receiver_in(dir.path()),
+            Some(dir.path().join("LoginReceiver.exe"))
+        );
     }
     #[test]
     fn saved_pairing_round_trips() {
