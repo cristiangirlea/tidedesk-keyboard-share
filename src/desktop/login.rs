@@ -92,6 +92,8 @@ fn ensure_hex(s: &str) -> Option<()> {
 }
 /// Says so when sign-in still uses an older pairing's devices or host.
 pub(super) fn outdated(app: &App) -> Option<String> {
+    // Without the receiver Apply is disabled, so never ask for it.
+    receiver()?;
     let (now, g) = (current()?, app.login_guest.as_ref()?);
     stale(&now, &g.authorization())
 }
