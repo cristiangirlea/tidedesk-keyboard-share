@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.12-preview.1] - 2026-12-05
+
+Release for Windows, Ubuntu and macOS. The Intel Mac package is built on Apple silicon and has not been run on an Intel Mac.
+
+Known limitations: Ubuntu and Mac guests reconnect on their own only with a Windows host, and only at the address they paired at. A Windows guest uses its host at the sign-in screen, and reconnects on its own, only with sign-in access turned on, which needs the Microsoft Store package, not published yet. A Mac guest cannot be used at its login screen. A Mac host does not yet offer the Windows sign-in and Ubuntu login-screen support, automatic reconnect or Ctrl+Alt+M and Ctrl+Alt+0. The host itself works once someone is signed in on it.
+
 ### Added
 
 - Ubuntu and Mac guests paired with a Windows host remember it and reconnect on their own after the host or the guest restarts or updates. Keyboard Share starts with the guest at sign-in, and its menu offers Stop reconnecting, Reconnect, Pair with a host and Forget.
@@ -129,7 +135,8 @@ Released as [TideDesk Keyboard Share 0.2.0 preview 1 for Windows](https://github
 
 Released as [TideDesk Keyboard Share 0.1.0 preview 1](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.1.0-preview.1).
 
-[Unreleased]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.11-preview.1...HEAD
+[Unreleased]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.12-preview.1...HEAD
+[0.3.12-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.11-preview.1...v0.3.12-preview.1
 [0.3.11-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.10-preview.1...v0.3.11-preview.1
 [0.3.10-preview.1]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.9-preview.2...v0.3.10-preview.1
 [0.3.9-preview.2]: https://github.com/cristiangirlea/tidedesk-keyboard-share/compare/v0.3.8-preview.1...v0.3.9-preview.2
