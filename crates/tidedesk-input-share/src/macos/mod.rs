@@ -73,17 +73,20 @@ pub struct MacOutput {
     wheel_remainder: i32,
     held: Held,
 }
+const NO_ACCESS: &str =
+    "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Accessibility.";
 impl MacOutput {
-    /// Call after the user chooses to receive input.
+    /// Call after the user chooses to receive input. May show the macOS prompt.
     pub fn request_access() -> Result<()> {
         ensure!(
             unsafe { CGPreflightPostEventAccess() || CGRequestPostEventAccess() },
-            "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Accessibility, then reconnect."
+            "{NO_ACCESS}"
         );
         Ok(())
     }
+    /// Checks without a prompt, so a retry loop does not ask again each time.
     pub fn open() -> Result<Self> {
-        Self::request_access()?;
+        ensure!(unsafe { CGPreflightPostEventAccess() }, "{NO_ACCESS}");
         Ok(Self {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState)
                 .map_err(|()| anyhow!("macOS input source unavailable"))?,

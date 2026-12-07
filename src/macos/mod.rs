@@ -348,9 +348,9 @@ fn retry_delay(previous: Duration, lived: Duration) -> Duration {
 /// Dials the saved host until the person stops it. Every failure waits and
 /// tries again, so a restarted host or Mac connects on its own.
 fn reconnect(store: &GuestStore, host: &SavedHost) -> (Result<()>, i32) {
-    if let Err(e) = MacOutput::request_access() {
-        return (Err(e), 0);
-    }
+    // A new build, or another copy of the app, needs Accessibility granted again.
+    // Ask once; each try below checks again and waits until it is granted.
+    let _ = MacOutput::request_access();
     let identity = match store.identity() {
         Ok(id) => id,
         Err(e) => return (Err(e), 0),
