@@ -81,6 +81,7 @@ pub fn run() -> Result<()> {
     if saved.is_none() && login::available() && login::enabled() {
         panel.update(|p| p.detail = SERVICE.into());
     }
+    sync_autostart(saved.is_some());
     let mut next = saved.as_ref().map(|_| Action::Reconnect);
     loop {
         let action = match next.take() {
@@ -96,6 +97,7 @@ pub fn run() -> Result<()> {
             Action::LoginOff => {
                 let result = login::disable();
                 panel.update(|p| p.login = Some(login::enabled()));
+                sync_autostart(saved.is_some());
                 result
             }
             Action::LoginOn => match allow_login_screen(&panel, &commands, &store) {
@@ -103,10 +105,12 @@ pub fn run() -> Result<()> {
                 Err(e) => {
                     saved = store.load().ok().flatten();
                     panel.update(|p| p.saved = saved.as_ref().map(|h| h.name.clone()));
+                    sync_autostart(saved.is_some());
                     Err(e)
                 }
                 Ok(true) => {
                     saved = None;
+                    sync_autostart(false);
                     panel.update(|p| {
                         p.saved = None;
                         p.login = Some(login::enabled());
@@ -122,6 +126,7 @@ pub fn run() -> Result<()> {
                 let result = forget(&store);
                 saved = None;
                 panel.update(|p| p.saved = None);
+                sync_autostart(false);
                 result
             }
             Action::Reconnect => match &saved {
@@ -666,7 +671,7 @@ fn autostart_file() -> Result<PathBuf> {
     Ok(config.join("autostart/tidedesk-keyboard-share.desktop"))
 }
 
-/// The desktop entry that starts this app at sign-in, for the saved host.
+/// The desktop entry that starts this app at sign-in.
 fn autostart_entry(exe: &str) -> String {
     // The Exec key needs quoting for spaces; anything that would need escaping
     // falls back to the installed command.
@@ -679,8 +684,41 @@ fn autostart_entry(exe: &str) -> String {
         "tidedesk-keyboard-share".into()
     };
     format!(
-        "[Desktop Entry]\nType=Application\nName=TideDesk Keyboard Share\nComment=Reconnect to the saved keyboard and mouse host\nExec={exe}\nIcon=tidedesk-keyboard-share\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+        "[Desktop Entry]\nType=Application\nName=TideDesk Keyboard Share\nComment=Start Keyboard Share at sign-in\nExec={exe}\nIcon=tidedesk-keyboard-share\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
     )
+}
+
+/// The app starts at sign-in while it has a host to reconnect to or the
+/// login-screen service is on, so its icon can turn the service off.
+fn wants_autostart(saved: bool, login_screen: bool) -> bool {
+    saved || login_screen
+}
+
+fn sync_autostart(saved: bool) {
+    let on = wants_autostart(saved, login::available() && login::enabled());
+    let result = autostart_file().and_then(|file| {
+        let exe = std::env::current_exe()?;
+        sync_autostart_at(&file, &exe.to_string_lossy(), on)
+    });
+    if let Err(e) = result {
+        eprintln!("Start at sign-in not updated: {e:#}");
+    }
+}
+
+/// Adds a missing entry or removes an unwanted one; an existing entry is kept
+/// as it is, so another copy of the app or a user's edit is not overwritten.
+fn sync_autostart_at(file: &std::path::Path, exe: &str, on: bool) -> Result<()> {
+    if !on {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
+    }
+    if !file.exists() {
+        std::fs::create_dir_all(file.parent().context("Invalid autostart folder")?)?;
+        std::fs::write(file, autostart_entry(exe))?;
+    }
+    Ok(())
 }
 
 fn autostart(on: bool) -> Result<()> {
@@ -715,6 +753,29 @@ mod tests {
         assert_eq!(retry_delay(s(8), s(1)), s(15));
         assert_eq!(retry_delay(s(15), s(5)), s(15));
         assert_eq!(retry_delay(s(15), s(60)), Duration::ZERO);
+    }
+
+    #[test]
+    fn starts_at_sign_in_for_a_host_or_the_login_screen() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("autostart/tidedesk-keyboard-share.desktop");
+        let exe = "/usr/bin/tidedesk-keyboard-share";
+        // Login-screen access on, no host: the entry is written.
+        sync_autostart_at(&file, exe, wants_autostart(false, true))?;
+        assert!(std::fs::read_to_string(&file)?.contains(exe));
+        // Forget with access still on keeps it, and leaves an edited entry alone.
+        std::fs::write(&file, "edited")?;
+        sync_autostart_at(&file, "/other", wants_autostart(false, true))?;
+        assert_eq!(std::fs::read_to_string(&file)?, "edited");
+        // A host alone keeps it too.
+        sync_autostart_at(&file, exe, wants_autostart(true, false))?;
+        assert!(file.exists());
+        // Access off and no host: removed, and removing again is fine.
+        sync_autostart_at(&file, exe, wants_autostart(false, false))?;
+        assert!(!file.exists());
+        sync_autostart_at(&file, exe, wants_autostart(false, false))?;
+        assert!(!file.exists());
+        Ok(())
     }
 
     #[test]
