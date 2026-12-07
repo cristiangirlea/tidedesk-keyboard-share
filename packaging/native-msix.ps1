@@ -5,6 +5,7 @@ param(
     [version]$PackageVersion,
     [ValidateRange(0,9)][int]$Rebuild = 0,
     [string]$MakeAppx,
+    [string]$Dumpbin,
     # The Store build works after sign-in only: no sign-in service, driver or elevation.
     [switch]$Store
 )
@@ -23,6 +24,13 @@ if (!$MakeAppx) {
     if (!$tool) { throw 'Install MakeAppx from the Windows SDK or pass -MakeAppx.' }
     $MakeAppx = $tool.FullName
 }
+if (!$Dumpbin) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (Test-Path $vswhere) {
+        $Dumpbin = & $vswhere -latest -products * -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+    }
+    if (!$Dumpbin) { throw 'Install the Visual Studio C++ tools with dumpbin or pass -Dumpbin.' }
+}
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("tks-msix-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
@@ -36,6 +44,16 @@ try {
         # A package cannot install a driver; Settings runs this installer when the user asks.
         Copy-Item -LiteralPath (& "$PSScriptRoot/usbip-driver.ps1") -Destination (Join-Path $stage 'USBip-0.9.8.1-x64.exe')
         Add-Content (Join-Path $stage 'LICENSES.txt') ("`nUSBip-win2 0.9.8.1 (BSD-2-Clause)`n" + (Get-Content "$PSScriptRoot/usbip-win2-LICENSE.txt" -Raw))
+    }
+    # Certification needs every runtime declared; the programs carry it instead.
+    foreach ($exe in Get-ChildItem $stage -Filter *.exe | Where-Object Name -NotMatch '^USBip-') {
+        $needs = & $Dumpbin /nologo /dependents $exe.FullName | Select-String -Pattern 'vcruntime|msvcp|api-ms-win-crt|ucrtbase'
+        if ($needs) { throw "$($exe.Name) needs a runtime the package does not declare: $($needs.Line.Trim() -join ', ')" }
+    }
+    if ($Store) {
+        $left = @(Get-ChildItem $stage -Name | Where-Object { $_ -match 'LoginReceiver|USBip' }) +
+                @(Select-String -LiteralPath (Join-Path $stage 'LICENSES.txt') -Pattern '^USBip-win2 ' | ForEach-Object Line)
+        if ($left -or !(Test-Path (Join-Path $stage $helper))) { throw "The Store package has sign-in files or lacks $helper`: $left" }
     }
     [xml]$manifest = Get-Content "$PSScriptRoot/AppxManifest.xml" -Raw
     if ($Store) { $manifest = & "$PSScriptRoot/store-manifest.ps1" -Manifest $manifest -Helper $helper }

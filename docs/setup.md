@@ -16,13 +16,13 @@ Keyboard Share sends one computer's keyboard and mouse (the **host**) to other c
 | Host (shares its keyboard and mouse) | Yes | No | Yes |
 | Guest after sign-in | Yes | Yes | Yes |
 | Guest at the sign-in or login screen | Yes, full installer from the website (coming) | Yes, with a Windows host and the `.deb` | Not yet |
-| Reconnects on its own after a restart or update | With sign-in access on (full installer, coming) | Yes, with a Windows host | Yes, with a Windows host |
+| Reconnects on its own after a restart or update | With sign-in access on (full installer, coming) | Yes, with a Windows host | With a Windows host, from the 0.3.12 Mac package (coming) |
 | Host before anyone signs in on it | No | No | No |
 
 Known limitations:
 
 - The host works once someone is signed in on it. Its keyboard cannot be shared from the sign-in screen.
-- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts. A Windows guest does so with sign-in access turned on (full installer from the website, not yet published). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
+- Ubuntu and Mac guests paired with a Windows host reconnect on their own after the host or the guest restarts; on a Mac this needs the 0.3.12 package, which follows once it has been tested on a Mac. A Windows guest does so with sign-in access turned on (full installer from the website, not yet published). Other guests, including one paired with a Mac host, pair again (**Connect** on Windows, **Pair with a host…** on Ubuntu and macOS). A guest keeps its guest number and shortcut, also when an Ubuntu or Mac guest (once its 0.3.12 package is out) pairs again after updating to 0.3.12 with a Windows host from 0.3.12 on; with a 0.3.11 host that first pairing may give it a new number.
 - A Windows host keeps up to three guests that reconnect on their own. Forget one on the host before pairing a fourth.
 - An Ubuntu or Mac guest finds its host again at the address it was paired at. Reserve that address in your router. A Windows guest with sign-in access also finds a host whose address changed.
 - A Mac host uses Control+Option+number and F12. It does not yet offer the Windows sign-in support, automatic reconnect, or Ctrl+Alt+M and Ctrl+Alt+0.
@@ -50,7 +50,7 @@ If guests cannot find the host, check that the network is private, or choose **A
 
 ### Use the host at the Windows sign-in screen (optional)
 
-This needs the **full installer from the website** on the guest, which is not published yet; the MSI and the Microsoft Store package do not include the sign-in service. It works after a restart, before anyone signs in on the guest.
+This needs the **full installer from the website** on the guest, which is not published yet; the MSI and the Microsoft Store package do not include the sign-in service. The full installer replaces them: uninstall the Microsoft Store app first, or Settings in that app keeps the option greyed out. It works after a restart, before anyone signs in on the guest.
 
 1. In the guest's **Settings**, tick **Allow paired host at Windows sign-in** and choose **Apply sign-in setting**.
 2. The first time, Keyboard Share offers the free **USBip-win2** driver it includes. Install it and restart if the installer asks, then choose **Apply** again.
@@ -90,13 +90,13 @@ To revoke access, choose **Turn off at the login screen** and approve with the a
 
 ## macOS guest or host
 
-1. Install the `.pkg` for your Mac (Apple silicon or Intel) from the releases page and open **TideDesk Keyboard Share**.
+1. Install the `.pkg` for your Mac (Apple silicon or Intel) from the [0.3.10 release](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.10-preview.1); 0.3.12 follows once tested and open **TideDesk Keyboard Share**.
 2. Allow it in **System Settings → Privacy & Security → Accessibility**. Without this permission, macOS ignores the keyboard and mouse it receives or shares.
 3. As a guest, choose **Receive on this Mac**, then pair with the host as above. Later pairings start from **Pair with a host…** in the menu bar icon.
 4. As a host, choose **Share from this Mac**, then **Pair a computer**. Use **Control+Option+number** to switch and **F12** to return.
 5. Keep the Mac awake: in **System Settings → Energy**, turn on **Prevent automatic sleeping when the display is off**. A sleeping display is fine; a sleeping Mac cannot receive or share.
 
-After pairing with a Windows host, Keyboard Share remembers it: it starts when you sign in and connects on its own, also after the host or this Mac restarts. The menu bar icon offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** and **Forget** the host. Keyboard Share does not work at the Mac login window or at the locked screen's password prompt.
+From 0.3.12 (the Mac package follows once tested), after pairing with a Windows host Keyboard Share remembers it: it starts when you sign in and connects on its own, also after the host or this Mac restarts. The menu bar icon offers **Stop reconnecting**, **Reconnect to** the host, **Pair with a host…** and **Forget** the host. Keyboard Share does not work at the Mac login window or at the locked screen's password prompt.
 
 > **Prompt for your AI assistant (macOS)**
 >
