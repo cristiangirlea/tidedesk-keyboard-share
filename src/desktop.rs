@@ -54,6 +54,8 @@ struct App {
     active: bool,
     closing: bool,
     listeners: Vec<listeners::Listener>,
+    /// Saved guests the host cannot listen for, kept in the tray tooltip.
+    listener_alert: String,
     toggles: Option<capture::Shortcuts>,
     login_guest: Option<login::Grant>,
     login_change: Option<(std::os::windows::io::OwnedHandle, bool)>,
@@ -254,6 +256,7 @@ impl App {
                     .into_iter()
                     .map(listeners::Listener::new)
                     .collect(),
+                listener_alert: String::new(),
                 toggles: None,
                 login_guest: login::Grant::load().ok(),
                 login_change: None,
@@ -338,8 +341,14 @@ impl App {
         } else {
             (0, "Input on this PC".into())
         };
+        // The tooltip holds 127 characters, so it only points at the window.
+        let alert = if self.listener_alert.is_empty() {
+            ""
+        } else {
+            " · A saved guest cannot reconnect"
+        };
         self.tray
-            .update(slot, format!("TideDesk Keyboard Share · {detail}"));
+            .update(slot, format!("TideDesk Keyboard Share · {detail}{alert}"));
     }
     fn remote_name(&self) -> &str {
         self.slots[self.selected]

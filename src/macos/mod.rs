@@ -85,8 +85,10 @@ fn run() -> Result<()> {
     if lock.try_lock().is_err() {
         bail!("Keyboard Share is already running. Use its icon in the menu bar.");
     }
+    // A GUI app has no console, so say why pairing is needed again.
     let mut saved = store.load().unwrap_or_else(|e| {
-        eprintln!("Saved host ignored: {e:#}");
+        let msg = format!("The saved host could not be read, so pair again: {e:#}");
+        unsafe { tks_error(string(&msg).as_ptr()) };
         None
     });
     let at_sign_in = std::env::args().any(|arg| arg == "--reconnect");

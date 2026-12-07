@@ -17,27 +17,39 @@ const LISTEN_PORTS: std::ops::RangeInclusive<u16> = 48372..=48374;
 const RETRY: Duration = Duration::from_secs(1);
 // Longer than a port held by an ending session, so only a lasting failure is shown.
 const REPORT_AFTER: Duration = Duration::from_secs(10);
+// A listener thread that ends this soon after starting failed to bind; a later end
+// is the normal idle timeout.
+const BIND_FAILED_WITHIN: Duration = Duration::from_secs(2);
 
-/// A listener that keeps failing to start is shown once, after `REPORT_AFTER`.
+/// Whether a listener keeps failing to listen, and why.
 #[derive(Default)]
 struct Trouble {
     since: Option<Instant>,
-    shown: bool,
+    error: String,
 }
 
 impl Trouble {
-    /// The message to show now, if any.
-    fn failed(&mut self, now: Instant, name: &str, err: &str) -> Option<String> {
-        let since = *self.since.get_or_insert(now);
-        if self.shown || now.duration_since(since) < REPORT_AFTER {
-            return None;
-        }
-        self.shown = true;
-        Some(format!("{name} cannot reconnect: {err}"))
+    fn failed(&mut self, now: Instant, error: String) {
+        self.since.get_or_insert(now);
+        self.error = error;
     }
     fn cleared(&mut self) {
         *self = Self::default();
     }
+    /// The error once it has lasted `REPORT_AFTER`.
+    fn lasting(&self, now: Instant) -> Option<&str> {
+        let since = self.since?;
+        (now.duration_since(since) >= REPORT_AFTER).then_some(self.error.as_str())
+    }
+}
+
+/// One line naming every saved guest the host cannot listen for.
+fn alert<'a>(failing: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    failing
+        .into_iter()
+        .map(|(name, error)| format!("{name} cannot reconnect: {error}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// The saved port when it is free, else another; never the pairing port.
@@ -183,6 +195,7 @@ struct Running {
     events: mpsc::SyncSender<Input>,
     cancel: Cancel,
     number: usize,
+    started: Instant,
 }
 
 pub(super) struct Listener {
@@ -218,7 +231,7 @@ impl Listener {
         // instead of sharing it; the guest finds the host on any of them.
         let any = |p| SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, p);
         let port = listen_port(self.saved.addr.port(), |p| UdpSocket::bind(any(p)).is_ok())
-            .context("every Keyboard Share port is in use. Forget a guest you no longer use.")?;
+            .context("every Keyboard Share port is in use by another session or program")?;
         let addr = any(port);
         let (events, queue) = mpsc::sync_channel(512);
         let (tx, updates) = mpsc::channel();
@@ -237,6 +250,7 @@ impl Listener {
             events,
             cancel,
             number,
+            started: Instant::now(),
         });
         Ok(())
     }
@@ -273,7 +287,6 @@ impl App {
     }
     pub(super) fn poll_listeners(&mut self) {
         let now = Instant::now();
-        let mut report = None;
         for li in 0..self.listeners.len() {
             let l = &mut self.listeners[li];
             if let Some(i) = l.slot {
@@ -287,12 +300,8 @@ impl App {
                 if now >= l.retry_at {
                     l.retry_at = now + RETRY;
                     // A busy port is retried quietly at first; a lasting failure is shown.
-                    match l.start() {
-                        Ok(()) => l.trouble.cleared(),
-                        Err(e) => {
-                            let name = l.saved.name.clone();
-                            report = l.trouble.failed(now, &name, &format!("{e:#}")).or(report);
-                        }
+                    if let Err(e) = l.start() {
+                        l.trouble.failed(now, format!("{e:#}"));
                     }
                 }
                 continue;
@@ -302,10 +311,16 @@ impl App {
             while let Ok(notice) = r.updates.try_recv() {
                 match notice {
                     Notice::Live(mode) => {
+                        l.trouble.cleared();
                         live = Some(mode);
                         break;
                     }
-                    Notice::End(_) => {
+                    Notice::End(e) => {
+                        if now.duration_since(r.started) < BIND_FAILED_WITHIN {
+                            l.trouble.failed(now, e);
+                        } else {
+                            l.trouble.cleared();
+                        }
                         l.running = None;
                         l.retry_at = now + RETRY;
                         break;
@@ -341,8 +356,17 @@ impl App {
                 self.refresh();
             }
         }
-        if let Some(msg) = report {
-            self.text(STATUS, &msg);
+        let alert = alert(
+            self.listeners
+                .iter()
+                .filter_map(|l| Some((l.saved.name.as_str(), l.trouble.lasting(now)?))),
+        );
+        if alert != self.listener_alert {
+            if !alert.is_empty() {
+                self.text(STATUS, &alert);
+            }
+            self.listener_alert = alert;
+            self.update_tray();
         }
     }
 }
@@ -445,27 +469,40 @@ mod tests {
         assert_eq!(listen_port(48372, |p| p == 48375), None);
     }
     #[test]
-    fn a_listener_that_keeps_failing_is_shown_once() {
+    fn only_a_lasting_failure_is_shown_and_every_guest_is_named() {
         let start = Instant::now();
-        let mut t = Trouble::default();
+        let (mut mac, mut laptop) = (Trouble::default(), Trouble::default());
+        mac.failed(start, "busy".into());
+        laptop.failed(start, "no record".into());
         assert_eq!(
-            t.failed(start, "Mac", "busy"),
+            mac.lasting(start + REPORT_AFTER / 2),
             None,
             "a held port clears soon"
         );
-        assert_eq!(t.failed(start + REPORT_AFTER / 2, "Mac", "busy"), None);
-        let at = start + REPORT_AFTER;
+        let later = start + REPORT_AFTER;
         assert_eq!(
-            t.failed(at, "Mac", "busy").as_deref(),
-            Some("Mac cannot reconnect: busy")
+            alert([
+                ("Mac", mac.lasting(later).unwrap()),
+                ("Laptop", laptop.lasting(later).unwrap())
+            ]),
+            "Mac cannot reconnect: busy · Laptop cannot reconnect: no record"
         );
-        assert_eq!(t.failed(at + RETRY, "Mac", "busy"), None, "shown once");
-        t.cleared();
+        mac.failed(later, "still busy".into());
+        assert_eq!(mac.lasting(later), Some("still busy"), "the latest reason");
+        mac.cleared();
+        assert_eq!(mac.lasting(later), None);
+        mac.failed(later, "busy".into());
         assert_eq!(
-            t.failed(at + RETRY, "Mac", "busy"),
+            mac.lasting(later + REPORT_AFTER / 2),
             None,
             "a new failure waits again"
         );
+        assert_eq!(
+            mac.lasting(later + REPORT_AFTER),
+            Some("busy"),
+            "and is shown again"
+        );
+        assert_eq!(alert([]), "");
     }
     #[test]
     fn one_record_per_guest_and_the_old_record_moves_in() {
