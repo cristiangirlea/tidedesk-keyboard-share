@@ -18,7 +18,10 @@ pub fn scan_code(key: u16) -> Option<u16> {
 use super::{Input, Output};
 use anyhow::{Result, anyhow, ensure};
 use core_graphics::{
-    event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit},
+    event::{
+        CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+        ScrollEventUnit,
+    },
     event_source::{CGEventSource, CGEventSourceStateID},
 };
 
@@ -28,10 +31,47 @@ unsafe extern "C" {
     fn CGRequestPostEventAccess() -> bool;
 }
 
+// Mac modifier keys with their flag mask and device-dependent side bit (IOLLEvent.h).
+const MODIFIERS: [(u16, u64); 8] = [
+    (0x38, 0x0002_0002), // Shift
+    (0x3C, 0x0002_0004), // RightShift
+    (0x3B, 0x0004_0001), // Control
+    (0x3E, 0x0004_2000), // RightControl
+    (0x3A, 0x0008_0020), // Option
+    (0x3D, 0x0008_0040), // RightOption
+    (0x37, 0x0010_0008), // Command
+    (0x36, 0x0010_0010), // RightCommand
+];
+const MODIFIER_BITS: u64 = 0x001E_207F;
+
+/// The modifier keys this receiver holds down, as a bit per MODIFIERS entry.
+#[derive(Default)]
+struct Held(u8);
+impl Held {
+    fn key(&mut self, key: u16, down: bool) {
+        if let Some(i) = MODIFIERS.iter().position(|&(k, _)| k == key) {
+            if down {
+                self.0 |= 1 << i;
+            } else {
+                self.0 &= !(1 << i);
+            }
+        }
+    }
+    /// The system state lags a posted key-up, so a stale Control would make a click secondary.
+    fn flags(&self, flags: u64) -> u64 {
+        MODIFIERS
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| self.0 & 1 << i != 0)
+            .fold(flags & !MODIFIER_BITS, |f, (_, &(_, bits))| f | bits)
+    }
+}
+
 pub struct MacOutput {
     source: CGEventSource,
     buttons: u8,
     wheel_remainder: i32,
+    held: Held,
 }
 impl MacOutput {
     /// Call after the user chooses to receive input.
@@ -49,6 +89,7 @@ impl MacOutput {
                 .map_err(|()| anyhow!("macOS input source unavailable"))?,
             buttons: 0,
             wheel_remainder: 0,
+            held: Held::default(),
         })
     }
     fn cursor(&self) -> Result<core_graphics::geometry::CGPoint> {
@@ -59,13 +100,23 @@ impl MacOutput {
 }
 impl Output for MacOutput {
     fn apply(&mut self, input: Input) -> Result<()> {
+        if let Some(event) = self.event(input)? {
+            event.post(CGEventTapLocation::HID);
+        }
+        Ok(())
+    }
+}
+impl MacOutput {
+    /// The event to post for `input`, with the modifiers this receiver holds.
+    fn event(&mut self, input: Input) -> Result<Option<CGEvent>> {
         use CGEventType::*;
         let event = match input {
             Input::Key(scan, down) => {
                 let Some(key) = keys::keycode(scan) else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 CGEvent::new_keyboard_event(self.source.clone(), key, down)
+                    .inspect(|_| self.held.key(key, down))
             }
             Input::Button(id, down) => {
                 let (button, press, release) = match id {
@@ -112,7 +163,7 @@ impl Output for MacOutput {
                 let steps = self.wheel_remainder / 120;
                 self.wheel_remainder %= 120;
                 if steps == 0 {
-                    return Ok(());
+                    return Ok(None);
                 }
                 CGEvent::new_scroll_event(
                     self.source.clone(),
@@ -123,11 +174,12 @@ impl Output for MacOutput {
                     0,
                 )
             }
-            Input::Idle | Input::Release | Input::Activate => return Ok(()),
+            Input::Idle | Input::Release | Input::Activate => return Ok(None),
         }
         .map_err(|()| anyhow!("macOS could not create the requested input event"))?;
-        event.post(CGEventTapLocation::HID);
-        Ok(())
+        let flags = self.held.flags(event.get_flags().bits());
+        event.set_flags(CGEventFlags::from_bits_retain(flags));
+        Ok(Some(event))
     }
 }
 
@@ -143,5 +195,100 @@ mod tests {
         };
         assert_eq!(keys::keycode(scan), Some(0x3C));
         assert_eq!(scan_code(0x3C), Some(0x36));
+    }
+
+    const STALE_CONTROL: u64 = 0x0004_0101;
+
+    #[test]
+    fn click_after_control_up_is_a_plain_click() {
+        let mut held = Held::default();
+        held.key(0x3B, true);
+        held.key(0x3B, false);
+        assert_eq!(held.flags(STALE_CONTROL), 0x0100);
+    }
+
+    #[test]
+    fn held_modifiers_reach_the_click() {
+        let mut held = Held::default();
+        held.key(0x3B, true);
+        held.key(0x3E, true);
+        held.key(0x3B, false);
+        held.key(0x37, true);
+        assert_eq!(held.flags(STALE_CONTROL), 0x0014_2108);
+        held.key(0x3E, false);
+        held.key(0x37, false);
+        assert_eq!(held.flags(u64::MAX) & MODIFIER_BITS, 0);
+    }
+
+    #[test]
+    fn other_flags_are_kept() {
+        let mut held = Held::default();
+        held.key(0x3B, true);
+        // Caps lock, stateless caps, non-coalesced, numeric pad and fn.
+        assert_eq!(held.flags(0x00A1_0180), 0x00A5_0181);
+    }
+
+    fn output() -> MacOutput {
+        MacOutput {
+            source: CGEventSource::new(CGEventSourceStateID::Private).unwrap(),
+            buttons: 0,
+            wheel_remainder: 0,
+            held: Held::default(),
+        }
+    }
+    fn flags(out: &mut MacOutput, input: Input) -> u64 {
+        out.event(input).unwrap().unwrap().get_flags().bits() & MODIFIER_BITS
+    }
+
+    #[test]
+    fn posted_events_carry_the_held_modifiers() {
+        let mut out = output();
+        assert_eq!(flags(&mut out, Input::Key(0x1D, true)), 0x0004_0001);
+        assert_eq!(flags(&mut out, Input::Button(0, true)), 0x0004_0001);
+        assert_eq!(flags(&mut out, Input::Button(0, false)), 0x0004_0001);
+        assert_eq!(flags(&mut out, Input::Key(0x1D, false)), 0);
+        assert_eq!(flags(&mut out, Input::Button(0, true)), 0);
+        assert_eq!(flags(&mut out, Input::Move(3, 4)), 0);
+        assert_eq!(flags(&mut out, Input::Button(0, false)), 0);
+    }
+
+    // Posts a Control tap (needs Accessibility); a failure means no lag was seen, not a broken fix.
+    #[test]
+    #[ignore]
+    fn system_state_lags_a_posted_control_up() {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).unwrap();
+        let post = |down| {
+            CGEvent::new_keyboard_event(source.clone(), 0x3B, down)
+                .unwrap()
+                .post(CGEventTapLocation::HID)
+        };
+        post(true);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        post(false);
+        let click = CGEvent::new_mouse_event(
+            source.clone(),
+            CGEventType::LeftMouseDown,
+            core_graphics::geometry::CGPoint::new(0., 0.),
+            CGMouseButton::Left,
+        )
+        .unwrap();
+        assert!(click.get_flags().contains(CGEventFlags::CGEventFlagControl));
+        let mut held = Held::default();
+        held.key(0x3B, true);
+        held.key(0x3B, false);
+        let flags = CGEventFlags::from_bits_retain(held.flags(click.get_flags().bits()));
+        assert!(!flags.contains(CGEventFlags::CGEventFlagControl));
+    }
+
+    #[test]
+    fn modifier_table_matches_the_key_map_and_masks() {
+        let all = MODIFIERS.iter().fold(0, |f, &(_, bits)| f | bits);
+        assert_eq!(all, MODIFIER_BITS);
+        for (scan, (key, _)) in [0x2a, 0x36, 0x1d, 0x11d, 0x38, 0x138, 0x15b, 0x15c]
+            .into_iter()
+            .zip(MODIFIERS)
+        {
+            assert_eq!(keys::keycode(scan), Some(key));
+        }
     }
 }
