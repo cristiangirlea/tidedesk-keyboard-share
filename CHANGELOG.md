@@ -5,9 +5,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- The Microsoft Store package works after sign-in only: it has no sign-in service, driver installer or administrator prompt, and when you sign in it starts the host in the notification area if a paired computer reconnects to it on its own. The sign-in screen needs the full installer from the website, not published yet.
+- Windows builds carry their own C runtime, so the installers need no separate Visual C++ runtime.
+- Without the sign-in service, Settings says sign-in access needs the installer from the website.
+
+### Fixed
+
+- A Windows host sends right Shift as right Shift, and guests also read the code earlier hosts sent. On an Ubuntu guest, right Shift with a key typed the key alone.
+- On Ubuntu, Keyboard Share starts at sign-in while login-screen access is on, so its panel icon is there after a restart. A computer that lost the icon gets it back after Keyboard Share is started once.
+
 ## [0.3.12-preview.1] - 2026-12-05
 
-Release for Windows, Ubuntu and macOS. The Intel Mac package is built on Apple silicon and has not been run on an Intel Mac.
+Release for Windows and Ubuntu. The Mac packages follow once they are tested on a Mac; until then Macs stay on 0.3.10, which pairs with this release.
 
 Known limitations: Ubuntu and Mac guests reconnect on their own only with a Windows host, and only at the address they paired at. A Windows guest uses its host at the sign-in screen, and reconnects on its own, only with sign-in access turned on, which needs the Microsoft Store package, not published yet. A Mac guest cannot be used at its login screen. A Mac host does not yet offer the Windows sign-in and Ubuntu login-screen support, automatic reconnect or Ctrl+Alt+M and Ctrl+Alt+0. The host itself works once someone is signed in on it.
 
