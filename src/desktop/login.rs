@@ -175,8 +175,8 @@ fn offer_driver(app: &App) {
     }
 }
 pub(super) const ALLOW_LABEL: &str = "Allow paired host at Windows sign-in";
-const MISSING_LABEL: &str = "Sign-in access needs the Microsoft Store package";
-// The MSI does not install the sign-in service, so its absence must not reach Apply.
+const MISSING_LABEL: &str = "Sign-in access needs the installer from the website";
+// The MSI and the Store package do not install the sign-in service, so its absence must not reach Apply.
 fn receiver_in(dir: &std::path::Path) -> Option<PathBuf> {
     Some(dir.join("LoginReceiver.exe")).filter(|p| p.is_file())
 }

@@ -17,7 +17,7 @@ Use one keyboard on computers connected to the same local network. Leave the key
 | Mac with Apple silicon | [macOS arm64 installer 0.3.10](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.10-preview.1.pkg) | Host or receiver; 0.3.12 follows once tested |
 | Mac with Intel | [macOS amd64 installer 0.3.10](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.10-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.10-preview.1.pkg) | Host or receiver, not yet tested on an Intel Mac |
 
-Preview 0.3.12 lets Ubuntu guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Mac packages stay at 0.3.10 until 0.3.12 has been tested on a Mac; 0.3.10 pairs with a 0.3.12 host but does not reconnect on its own. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
+Preview 0.3.12 lets Ubuntu guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Mac packages stay at 0.3.10 until 0.3.12 has been tested on a Mac; 0.3.10 pairs with a 0.3.12 host but does not reconnect on its own. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the full installer from the website, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. Using a Windows host at the Ubuntu login screen needs the Debian package, which installs the login-screen service turned off. The MSI, the Microsoft Store package (coming) and the other installers work after sign-in.
 
 ## Status
 
@@ -25,14 +25,14 @@ Preview 0.3.12 lets Ubuntu guests reconnect to a Windows host on their own and l
 - A Windows host shares its keyboard and mouse with Windows, Ubuntu and Mac guests, each on its own Ctrl+Alt+1–9 shortcut; Ctrl+Alt+0 returns to the host (tested on 0.3.11; on 0.3.12 with an Ubuntu guest).
 - An Ubuntu guest's login-screen service reconnects to its Windows host on its own after the service or the computer restarts.
 - A Windows host types at the Ubuntu login screen, after a logout or a restart.
-- A Windows guest at the Windows sign-in screen, which reconnects on its own and finds a host whose address changed (tested on 0.3.11 test builds). It needs the Microsoft Store package, not published yet.
+- A Windows guest at the Windows sign-in screen, which reconnects on its own and finds a host whose address changed (tested on 0.3.11 test builds). It needs the full installer from the website, not published yet.
 - A Mac host (0.3.10) shares its keyboard and mouse with a guest that pairs each time.
 
 **Works, not yet tested on real computers**
 - The Ubuntu desktop app reconnecting on its own after it or the host restarts.
 - A 0.3.10 Mac guest pairing with a 0.3.12 Windows host.
 - Mac guests reconnecting on their own: in the code, packages follow once tested on a Mac.
-- From the MSI, Settings greys out sign-in access, which needs the Store package.
+- Without the sign-in service (the MSI, the Microsoft Store package), Settings greys out sign-in access and points to the installer from the website.
 
 **Not yet**
 - Ubuntu as a host, before or after login.
@@ -64,12 +64,14 @@ Run `cargo test --workspace --locked`. On Windows, build the MSI with `./packagi
 On Windows x64, install the Windows SDK with MakeAppx. Run the following in PowerShell, setting the identity, publisher and publisher display name to the values assigned to **Keyboard Share** in Partner Center.
 
 ```powershell
-./packaging/native-msix.ps1 -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName
+./packaging/native-msix.ps1 -Store -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName
 ```
+
+`-Store` builds the package for use after sign-in: it leaves out the sign-in service, the USBip-win2 driver installer and the service and elevation capabilities, and its startup task only starts the host. `./tests/store_manifest.ps1` checks that manifest. Without `-Store` the script builds the full package with the sign-in service, for local testing.
 
 The package version comes from the app version in `Cargo.toml`: X.Y.Z becomes (X+1).Y.(Z×10).0, so 0.3.12 is 1.3.120.0. To submit the same app version again, add `-Rebuild 1` (up to 9), which gives 1.3.121.0. `-PackageVersion` sets a version by hand instead. `./tests/store_version.ps1` checks the mapping.
 
-The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices.
+The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices. Windows builds link the C runtime statically (`.cargo/config.toml`), so neither package needs a separate runtime, and the script stops if a built program still needs one.
 
 ## Embed input sharing in another application
 
