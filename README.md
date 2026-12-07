@@ -17,7 +17,7 @@ Use one keyboard on computers connected to the same local network. Leave the key
 | Mac with Apple silicon | [macOS arm64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/TideDesk-Keyboard-Share-macOS-arm64-0.3.12-preview.1.pkg) | Host or receiver |
 | Mac with Intel | [macOS amd64 installer](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/download/v0.3.12-preview.1/TideDesk-Keyboard-Share-macOS-amd64-0.3.12-preview.1.pkg) | Host or receiver, not yet tested on an Intel Mac |
 
-Preview 0.3.12 lets Ubuntu and Mac guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the Microsoft Store package, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
+Preview 0.3.12 lets Ubuntu and Mac guests reconnect to a Windows host on their own and lets a Windows host type at the Ubuntu login screen. The Intel Mac package is cross-built and checked on Apple silicon; it has not been run on an Intel Mac. Using a paired host at the Windows sign-in screen needs the full installer from the website, which is not published yet. It includes the sign-in service and offers the USBip-win2 driver it uses. The Microsoft Store package, also coming, works after sign-in only. At the Ubuntu login screen it needs the Debian package, which installs the login-screen service turned off. The MSI and the other installers work after sign-in.
 
 **[Setup guide for Windows, Ubuntu and macOS](docs/setup.md)**: what to install and allow on each system, what works where, the known limitations, and prompts for an AI assistant to check a setup.
 
@@ -36,12 +36,14 @@ Run `cargo test --workspace --locked`. On Windows, build the MSI with `./packagi
 On Windows x64, install the Windows SDK with MakeAppx. Run the following in PowerShell, setting the identity, publisher and publisher display name to the values assigned to **Keyboard Share** in Partner Center.
 
 ```powershell
-./packaging/native-msix.ps1 -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName
+./packaging/native-msix.ps1 -Store -IdentityName $identity -Publisher $publisher -PublisherDisplayName $displayName
 ```
+
+`-Store` builds the package for use after sign-in: it leaves out the sign-in service, the USBip-win2 driver installer and the service and elevation capabilities, and its startup task only starts the host. `./tests/store_manifest.ps1` checks that manifest. Without `-Store` the script builds the full package with the sign-in service, for local testing.
 
 The package version comes from the app version in `Cargo.toml`: X.Y.Z becomes (X+1).Y.(Z×10).0, so 0.3.12 is 1.3.120.0. To submit the same app version again, add `-Rebuild 1` (up to 9), which gives 1.3.121.0. `-PackageVersion` sets a version by hand instead. `./tests/store_version.ps1` checks the mapping.
 
-The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices.
+The script writes an unsigned MSIX to `dist/` and runs the SDK's manifest validation. The MSI remains the downloadable Windows preview. Both packages include the same x64 executable and dependency notices. Windows builds link the C runtime statically (`.cargo/config.toml`), so neither package needs a separate runtime.
 
 ## Embed input sharing in another application
 

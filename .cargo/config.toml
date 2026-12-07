@@ -1,0 +1,3 @@
+# Windows builds carry the C runtime, so the packages declare no runtime dependency.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

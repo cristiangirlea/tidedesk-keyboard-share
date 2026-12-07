@@ -87,24 +87,8 @@ pub fn configure(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// A computer that hosts a sign-in guest starts Keyboard Share in the tray at sign-in,
-/// so the guest finds it after either computer restarts.
-fn start_host_app() {
-    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
-        return;
-    };
-    let app = std::path::Path::new(&local).join("TideDesk Keyboard Share");
-    if login_pair::hosts_sign_in_guests(&app)
-        && let Ok(exe) = std::env::current_exe()
-    {
-        let _ = Command::new(exe.with_file_name("TideDeskKeyboardShare.exe"))
-            .arg("--tray")
-            .spawn();
-    }
-}
-
 pub fn desktop_agent() -> Result<()> {
-    start_host_app();
+    login_pair::start_host_app();
     // Without a grant there is nothing to do; Settings starts the agent after enabling.
     // A windowless wait would also stall package updates, which wait for it to close.
     if login_pair::grant_key(false)

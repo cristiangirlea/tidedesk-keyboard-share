@@ -243,6 +243,22 @@ pub fn hosts_sign_in_guests(app_dir: &std::path::Path) -> bool {
             .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| e.path().is_file())))
 }
 
+/// A computer that hosts such a guest starts Keyboard Share in the tray at sign-in,
+/// so the guest finds it after either computer restarts.
+pub fn start_host_app() {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let app = std::path::Path::new(&local).join("TideDesk Keyboard Share");
+    if hosts_sign_in_guests(&app)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        let _ = std::process::Command::new(exe.with_file_name("TideDeskKeyboardShare.exe"))
+            .arg("--tray")
+            .spawn();
+    }
+}
+
 pub fn guest_certificate() -> Result<Vec<u8>> {
     #[cfg(test)]
     let bytes = enrollment::identity(crate::saved_host::test_dir())?
