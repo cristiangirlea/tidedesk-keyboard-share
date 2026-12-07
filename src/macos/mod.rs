@@ -85,8 +85,10 @@ fn run() -> Result<()> {
     if lock.try_lock().is_err() {
         bail!("Keyboard Share is already running. Use its icon in the menu bar.");
     }
+    // A GUI app has no console, so say why pairing is needed again.
     let mut saved = store.load().unwrap_or_else(|e| {
-        eprintln!("Saved host ignored: {e:#}");
+        let msg = format!("The saved host could not be read, so pair again: {e:#}");
+        unsafe { tks_error(string(&msg).as_ptr()) };
         None
     });
     let at_sign_in = std::env::args().any(|arg| arg == "--reconnect");
@@ -348,9 +350,9 @@ fn retry_delay(previous: Duration, lived: Duration) -> Duration {
 /// Dials the saved host until the person stops it. Every failure waits and
 /// tries again, so a restarted host or Mac connects on its own.
 fn reconnect(store: &GuestStore, host: &SavedHost) -> (Result<()>, i32) {
-    if let Err(e) = MacOutput::request_access() {
-        return (Err(e), 0);
-    }
+    // A new build, or another copy of the app, needs Accessibility granted again.
+    // Ask once; each try below checks again and waits until it is granted.
+    let _ = MacOutput::request_access();
     let identity = match store.identity() {
         Ok(id) => id,
         Err(e) => return (Err(e), 0),
