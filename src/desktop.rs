@@ -323,6 +323,24 @@ impl App {
             },
         );
     }
+    /// Shows the window with a lasting listener alert, which other status may have replaced.
+    fn open_window(&self) {
+        self.tray.open();
+        if !self.listener_alert.is_empty() {
+            self.text(STATUS, &self.listener_alert);
+        }
+    }
+    fn status_text(&self) -> String {
+        let mut buf = [0u16; 1024];
+        let n = unsafe {
+            GetWindowTextW(
+                GetDlgItem(self.hwnd, STATUS),
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            )
+        };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
     fn update_tray(&mut self) {
         let (slot, detail) = if self.active {
             (
@@ -341,14 +359,14 @@ impl App {
         } else {
             (0, "Input on this PC".into())
         };
-        // The tooltip holds 127 characters, so it only points at the window.
+        // First, so a long guest name cannot push it past the limit.
         let alert = if self.listener_alert.is_empty() {
             ""
         } else {
-            " · A saved guest cannot reconnect"
+            "A saved guest cannot reconnect · "
         };
         self.tray
-            .update(slot, format!("TideDesk Keyboard Share · {detail}{alert}"));
+            .update(slot, format!("TideDesk Keyboard Share · {alert}{detail}"));
     }
     fn remote_name(&self) -> &str {
         self.slots[self.selected]
@@ -805,7 +823,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                 }
                 tray::CALLBACK => {
                     match l as u32 {
-                        WM_LBUTTONUP => s.tray.open(),
+                        WM_LBUTTONUP => s.open_window(),
                         WM_RBUTTONUP => s.tray.menu(
                             s.slots.iter().enumerate().filter_map(|(i, d)| {
                                 d.as_ref()
@@ -818,7 +836,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, p: WPARAM, l: LPARAM) -> LRESU
                     Some(0)
                 }
                 WM_COMMAND if p == tray::OPEN => {
-                    s.tray.open();
+                    s.open_window();
                     Some(0)
                 }
                 WM_COMMAND if p == tray::QUIT => {

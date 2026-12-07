@@ -36,6 +36,20 @@ impl Trouble {
     fn cleared(&mut self) {
         *self = Self::default();
     }
+    /// A listener still running this long after starting holds its port.
+    fn running(&mut self, now: Instant, started: Instant) {
+        if now.duration_since(started) >= BIND_FAILED_WITHIN {
+            self.cleared();
+        }
+    }
+    /// An end soon after starting is a failed bind; a later one is the idle timeout.
+    fn ended(&mut self, now: Instant, started: Instant, error: String) {
+        if now.duration_since(started) < BIND_FAILED_WITHIN {
+            self.failed(now, error);
+        } else {
+            self.cleared();
+        }
+    }
     /// The error once it has lasted `REPORT_AFTER`.
     fn lasting(&self, now: Instant) -> Option<&str> {
         let since = self.since?;
@@ -316,17 +330,18 @@ impl App {
                         break;
                     }
                     Notice::End(e) => {
-                        if now.duration_since(r.started) < BIND_FAILED_WITHIN {
-                            l.trouble.failed(now, e);
-                        } else {
-                            l.trouble.cleared();
-                        }
+                        l.trouble.ended(now, r.started, e);
                         l.running = None;
                         l.retry_at = now + RETRY;
                         break;
                     }
                     _ => {}
                 }
+            }
+            if live.is_none()
+                && let Some(r) = &l.running
+            {
+                l.trouble.running(now, r.started);
             }
             if let Some(mode) = live {
                 let r = l.running.take().unwrap();
@@ -364,6 +379,8 @@ impl App {
         if alert != self.listener_alert {
             if !alert.is_empty() {
                 self.text(STATUS, &alert);
+            } else if self.status_text() == self.listener_alert {
+                self.text(STATUS, "Every saved guest can reconnect again.");
             }
             self.listener_alert = alert;
             self.update_tray();
@@ -503,6 +520,28 @@ mod tests {
             "and is shown again"
         );
         assert_eq!(alert([]), "");
+    }
+    #[test]
+    fn a_failed_bind_counts_and_a_listener_that_holds_its_port_clears() {
+        let start = Instant::now();
+        let mut t = Trouble::default();
+        t.ended(start, start, "port taken".into());
+        assert!(
+            t.since.is_some(),
+            "an end right after starting is a failed bind"
+        );
+        t.running(start + BIND_FAILED_WITHIN / 2, start);
+        assert!(t.since.is_some(), "too soon to tell");
+        let restarted = start + RETRY;
+        t.running(restarted + BIND_FAILED_WITHIN, restarted);
+        assert_eq!(t.lasting(start + REPORT_AFTER), None, "listening again");
+        t.failed(start, "busy".into());
+        t.ended(start + BIND_FAILED_WITHIN, start, "timed out".into());
+        assert_eq!(
+            t.lasting(start + REPORT_AFTER),
+            None,
+            "the idle timeout is no failure"
+        );
     }
     #[test]
     fn one_record_per_guest_and_the_old_record_moves_in() {
