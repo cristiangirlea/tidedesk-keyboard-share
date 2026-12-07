@@ -43,8 +43,8 @@ impl Trouble {
         }
     }
     /// An end soon after starting is a failed bind; a later one is the idle timeout.
-    fn ended(&mut self, now: Instant, started: Instant, error: String) {
-        if now.duration_since(started) < BIND_FAILED_WITHIN {
+    fn ended(&mut self, now: Instant, ran: Duration, error: String) {
+        if ran < BIND_FAILED_WITHIN {
             self.failed(now, error);
         } else {
             self.cleared();
@@ -210,6 +210,9 @@ struct Running {
     cancel: Cancel,
     number: usize,
     started: Instant,
+    /// How long the thread ran, set as it ends: timed there, since a busy window
+    /// thread may read the end late.
+    ran: Arc<std::sync::Mutex<Duration>>,
 }
 
 pub(super) struct Listener {
@@ -251,9 +254,15 @@ impl Listener {
         let (tx, updates) = mpsc::channel();
         let cancel: Cancel = Arc::new(AtomicBool::new(false));
         let (c, mode) = (cancel.clone(), self.saved.mode);
+        let ran = Arc::new(std::sync::Mutex::new(Duration::ZERO));
+        let ran_by = ran.clone();
         thread::spawn(move || {
+            let begun = Instant::now();
             let res =
                 network::remembered::host(addr.into(), &identity, &peer, mode, &tx, &c, queue);
+            if let Ok(mut r) = ran_by.lock() {
+                *r = begun.elapsed();
+            }
             let _ = tx.send(Notice::End(match res {
                 Ok(()) => "Input is local.".into(),
                 Err(e) => format!("{e:#}"),
@@ -265,6 +274,7 @@ impl Listener {
             cancel,
             number,
             started: Instant::now(),
+            ran,
         });
         Ok(())
     }
@@ -330,7 +340,8 @@ impl App {
                         break;
                     }
                     Notice::End(e) => {
-                        l.trouble.ended(now, r.started, e);
+                        let ran = r.ran.lock().map_or(Duration::MAX, |d| *d);
+                        l.trouble.ended(now, ran, e);
                         l.running = None;
                         l.retry_at = now + RETRY;
                         break;
@@ -525,23 +536,17 @@ mod tests {
     fn a_failed_bind_counts_and_a_listener_that_holds_its_port_clears() {
         let start = Instant::now();
         let mut t = Trouble::default();
-        t.ended(start, start, "port taken".into());
-        assert!(
-            t.since.is_some(),
-            "an end right after starting is a failed bind"
-        );
+        t.ended(start, Duration::ZERO, "port taken".into());
+        let shown = start + REPORT_AFTER;
+        assert_eq!(t.lasting(shown), Some("port taken"), "a failed bind");
         t.running(start + BIND_FAILED_WITHIN / 2, start);
-        assert!(t.since.is_some(), "too soon to tell");
+        assert_eq!(t.lasting(shown), Some("port taken"), "too soon to tell");
         let restarted = start + RETRY;
         t.running(restarted + BIND_FAILED_WITHIN, restarted);
-        assert_eq!(t.lasting(start + REPORT_AFTER), None, "listening again");
+        assert_eq!(t.lasting(shown), None, "listening again");
         t.failed(start, "busy".into());
-        t.ended(start + BIND_FAILED_WITHIN, start, "timed out".into());
-        assert_eq!(
-            t.lasting(start + REPORT_AFTER),
-            None,
-            "the idle timeout is no failure"
-        );
+        t.ended(shown, BIND_FAILED_WITHIN, "timed out".into());
+        assert_eq!(t.lasting(shown), None, "the idle timeout is no failure");
     }
     #[test]
     fn one_record_per_guest_and_the_old_record_moves_in() {

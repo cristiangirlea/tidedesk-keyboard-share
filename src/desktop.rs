@@ -962,6 +962,8 @@ pub fn run() {
             } else if !tray_only {
                 ShowWindow(running, SW_RESTORE);
                 SetForegroundWindow(running);
+                // The first instance shows a listener alert again, as from the tray.
+                PostMessageW(running, WM_COMMAND, tray::OPEN, 0);
             }
             return;
         }
