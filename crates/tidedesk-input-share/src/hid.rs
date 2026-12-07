@@ -201,6 +201,15 @@ impl<T: Output> Output for Switched<T> {
 mod tests {
     use super::*;
     #[test]
+    fn right_shift_from_the_wire_is_right_shift() {
+        let wire = Input::Key(0x136, true).encode();
+        let Input::Key(scan, _) = Input::decode(wire, Mode(1)).unwrap() else {
+            panic!("not a key")
+        };
+        assert_eq!(usage(scan), Some(229));
+        assert_eq!(usage(0x2a), Some(225));
+    }
+    #[test]
     fn typing_space_modifiers_and_returning_local() {
         let mut reports = Vec::new();
         let mut hid = HidOutput::new(Mode(3), |r| {

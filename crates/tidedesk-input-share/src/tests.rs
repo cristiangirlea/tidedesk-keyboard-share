@@ -463,6 +463,23 @@ fn either_side_can_refuse() -> Result<()> {
     Ok(())
 }
 #[test]
+fn right_shift_is_never_extended() {
+    assert_eq!(key_code(0x36, true), 0x36);
+    assert_eq!(key_code(0x36, false), 0x36);
+    assert_eq!(key_code(0x1d, true), 0x11d);
+    assert_eq!(key_code(0x2a, false), 0x2a);
+    // A host that still sends the extended bit reaches every guest as right Shift.
+    let wire = Input::Key(0x136, true).encode();
+    assert_eq!(
+        Input::decode(wire, Mode(1)).unwrap(),
+        Input::Key(0x36, true)
+    );
+    assert_eq!(
+        Input::decode(Input::Key(0x11d, false).encode(), Mode(1)).unwrap(),
+        Input::Key(0x11d, false)
+    );
+}
+#[test]
 fn capabilities_enforced() {
     assert!(Input::decode(Input::Key(32, true).encode(), Mode(2)).is_err());
     assert!(Input::decode(Input::Button(0, true).encode(), Mode(1)).is_err());
