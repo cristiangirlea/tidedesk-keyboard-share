@@ -18,6 +18,7 @@ pub fn scan_code(key: u16) -> Option<u16> {
 use super::{Input, Output};
 use anyhow::{Result, anyhow, ensure};
 use core_graphics::{
+    display::CGDisplay,
     event::{
         CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
         ScrollEventUnit,
@@ -100,6 +101,55 @@ impl MacOutput {
             .map_err(|()| anyhow!("Cursor position unavailable"))
     }
 }
+
+/// A display as (left, top, width, height) in global points.
+type Rect = (f64, f64, f64, f64);
+
+fn displays() -> Vec<Rect> {
+    CGDisplay::active_displays()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| {
+            let b = CGDisplay::new(id).bounds();
+            (b.origin.x, b.origin.y, b.size.width, b.size.height)
+        })
+        .collect()
+}
+
+fn inside(&(left, top, w, h): &Rect, (x, y): (f64, f64)) -> bool {
+    (left..left + w).contains(&x) && (top..top + h).contains(&y)
+}
+
+/// macOS stops the cursor at an edge but keeps the overshoot in its location,
+/// so moving back would first have to unwind it: a move that leaves every display
+/// stays on the one it started from.
+fn on_screen(from: (f64, f64), to: (f64, f64), displays: &[Rect]) -> (f64, f64) {
+    // A display that went away between listing and measuring reads as empty.
+    let real: Vec<Rect> = displays
+        .iter()
+        .copied()
+        .filter(|r| r.2 >= 1.0 && r.3 >= 1.0)
+        .collect();
+    if real.iter().any(|r| inside(r, to)) {
+        return to;
+    }
+    let clamp = |&(left, top, w, h): &Rect| {
+        (
+            to.0.clamp(left, left + w - 1.0),
+            to.1.clamp(top, top + h - 1.0),
+        )
+    };
+    let distance = |p: (f64, f64)| (p.0 - to.0).powi(2) + (p.1 - to.1).powi(2);
+    match real.iter().find(|r| inside(r, from)) {
+        Some(start) => clamp(start),
+        None => real
+            .iter()
+            .map(clamp)
+            .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+            .unwrap_or(to),
+    }
+}
+
 impl Output for MacOutput {
     fn apply(&mut self, input: Input) -> Result<()> {
         if let Some(event) = self.event(input)? {
@@ -153,8 +203,11 @@ impl MacOutput {
                     (MouseMoved, CGMouseButton::Left)
                 };
                 let mut pos = self.cursor()?;
-                pos.x += f64::from(x);
-                pos.y += f64::from(y);
+                (pos.x, pos.y) = on_screen(
+                    (pos.x, pos.y),
+                    (pos.x + f64::from(x), pos.y + f64::from(y)),
+                    &displays(),
+                );
                 CGEvent::new_mouse_event(self.source.clone(), kind, pos, button).inspect(|event| {
                     event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, i64::from(x));
                     event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, i64::from(y));
@@ -197,6 +250,102 @@ mod tests {
         };
         assert_eq!(keys::keycode(scan), Some(0x3C));
         assert_eq!(scan_code(0x3C), Some(0x36));
+    }
+
+    // A 1920x1080 main display with a shorter 1280x800 one to its right.
+    const SCREENS: [Rect; 2] = [(0.0, 0.0, 1920.0, 1080.0), (1920.0, 0.0, 1280.0, 800.0)];
+    // The main display with one to its left and one above it.
+    const AROUND: [Rect; 3] = [
+        (0.0, 0.0, 1920.0, 1080.0),
+        (-1280.0, 0.0, 1280.0, 1024.0),
+        (0.0, -1080.0, 1920.0, 1080.0),
+    ];
+
+    #[test]
+    fn moves_past_an_edge_stop_at_it() {
+        let main = &SCREENS[..1];
+        assert_eq!(
+            on_screen((1900.0, 720.0), (7325.5, 720.0), main),
+            (1919.0, 720.0)
+        );
+        assert_eq!(on_screen((10.0, 10.0), (-40.0, -3.0), &SCREENS), (0.0, 0.0));
+        assert_eq!(
+            on_screen((500.0, 1000.0), (500.0, 1500.0), &SCREENS),
+            (500.0, 1079.0)
+        );
+        assert_eq!(
+            on_screen((1900.0, 720.0), (1919.5, 720.0), main),
+            (1919.5, 720.0)
+        );
+    }
+
+    #[test]
+    fn moves_onto_another_display_are_kept() {
+        assert_eq!(
+            on_screen((1900.0, 400.0), (2000.5, 400.0), &SCREENS),
+            (2000.5, 400.0)
+        );
+        assert_eq!(
+            on_screen((2000.0, 400.0), (1000.0, 500.0), &SCREENS),
+            (1000.0, 500.0)
+        );
+        assert_eq!(
+            on_screen((10.0, 500.0), (-50.0, 500.0), &AROUND),
+            (-50.0, 500.0)
+        );
+        assert_eq!(
+            on_screen((100.0, 10.0), (100.0, -20.0), &AROUND),
+            (100.0, -20.0)
+        );
+    }
+
+    #[test]
+    fn a_move_into_empty_space_stays_on_its_display() {
+        // Beside the right display but below its bottom edge.
+        assert_eq!(
+            on_screen((1900.0, 810.0), (2000.0, 810.0), &SCREENS),
+            (1919.0, 810.0)
+        );
+        assert_eq!(
+            on_screen((3100.0, 100.0), (3500.0, 100.0), &SCREENS),
+            (3199.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn displays_left_of_and_above_main_have_negative_edges() {
+        assert_eq!(
+            on_screen((-1270.0, 500.0), (-1400.0, 500.0), &AROUND),
+            (-1280.0, 500.0)
+        );
+        assert_eq!(
+            on_screen((100.0, -1070.0), (100.0, -1200.0), &AROUND),
+            (100.0, -1080.0)
+        );
+        assert_eq!(
+            on_screen((-10.0, 1020.0), (-10.0, 1100.0), &AROUND),
+            (-10.0, 1023.0)
+        );
+    }
+
+    #[test]
+    fn a_start_off_every_display_goes_to_the_nearest() {
+        let main = &SCREENS[..1];
+        assert_eq!(
+            on_screen((7325.0, 720.0), (7225.0, 720.0), main),
+            (1919.0, 720.0)
+        );
+    }
+
+    #[test]
+    fn empty_displays_are_skipped() {
+        let gone = [(0.0, 0.0, 0.0, 0.0), SCREENS[0]];
+        assert_eq!(
+            on_screen((1900.0, 720.0), (2500.0, 720.0), &gone),
+            (1919.0, 720.0)
+        );
+        assert_eq!(on_screen((5.0, 5.0), (-5.0, 9.0), &gone[..1]), (-5.0, 9.0));
+        assert_eq!(on_screen((5.0, 5.0), (-5.0, 9.0), &[]), (-5.0, 9.0));
     }
 
     const STALE_CONTROL: u64 = 0x0004_0101;
