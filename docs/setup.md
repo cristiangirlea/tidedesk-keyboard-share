@@ -91,7 +91,7 @@ To revoke access, choose **Turn off at the login screen** and approve with the a
 ## macOS guest or host
 
 1. Install the `.pkg` for your Mac (Apple silicon or Intel) from the [0.3.10 release](https://github.com/cristiangirlea/tidedesk-keyboard-share/releases/tag/v0.3.10-preview.1); 0.3.12 follows once tested and open **TideDesk Keyboard Share**.
-2. Allow it in **System Settings → Privacy & Security → Accessibility**. Without this permission, macOS ignores the keyboard and mouse it receives or shares.
+2. Allow it in **System Settings → Privacy & Security → Device Control and Data Access** (**Accessibility** on older Macs). Without this permission, macOS ignores the keyboard and mouse it receives or shares. A preview build loses this permission when you install a newer one, even though the switch may still look on: after each upgrade, turn TideDesk Keyboard Share off and on again in that list (or remove it with **−** and add it again).
 3. As a guest, choose **Receive on this Mac**, then pair with the host as above. Later pairings start from **Pair with a host…** in the menu bar icon.
 4. As a host, choose **Share from this Mac**, then **Pair a computer**. Use **Control+Option+number** to switch and **F12** to return.
 5. Keep the Mac awake: in **System Settings → Energy**, turn on **Prevent automatic sleeping when the display is off**. A sleeping display is fine; a sleeping Mac cannot receive or share.
@@ -100,7 +100,7 @@ From 0.3.12 (the Mac package follows once tested), after pairing with a Windows 
 
 > **Prompt for your AI assistant (macOS)**
 >
-> I use TideDesk Keyboard Share on this Mac. Without changing any setting yourself, check and tell me: whether TideDesk Keyboard Share.app is installed and running (`pgrep -lf "Keyboard Share"`), the sleep settings (`pmset -g`), and how to confirm that it is allowed under Privacy & Security → Accessibility. Give me the steps to fix anything that would stop it from receiving or sharing the keyboard and mouse.
+> I use TideDesk Keyboard Share on this Mac. Without changing any setting yourself, check and tell me: whether TideDesk Keyboard Share.app is installed and running (`pgrep -lf "Keyboard Share"`), the sleep settings (`pmset -g`), and how to confirm that it is allowed under Privacy & Security → Device Control and Data Access (Accessibility on older Macs). Give me the steps to fix anything that would stop it from receiving or sharing the keyboard and mouse.
 
 ## Troubleshooting
 

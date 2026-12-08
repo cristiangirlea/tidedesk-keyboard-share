@@ -73,8 +73,7 @@ pub struct MacOutput {
     wheel_remainder: i32,
     held: Held,
 }
-const NO_ACCESS: &str =
-    "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Accessibility.";
+const NO_ACCESS: &str = "Allow TideDesk Keyboard Share in System Settings > Privacy & Security > Device Control and Data Access (Accessibility on older Macs).";
 impl MacOutput {
     /// Call after the user chooses to receive input. May show the macOS prompt.
     pub fn request_access() -> Result<()> {
