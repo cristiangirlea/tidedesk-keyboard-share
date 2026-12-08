@@ -79,7 +79,7 @@ The `tidedesk-input-share` Rust crate in `crates/tidedesk-input-share` provides 
 
 ## Mac host preview (0.3.9)
 
-Choose **Share from this Mac** on the Mac with your keyboard and mouse. Enable TideDesk Keyboard Share under **System Settings → Privacy & Security → Accessibility**. Choose **Pair a computer** and search for the Mac in the Windows receiver. Compare all three groups of the code on both screens and approve the selected input devices.
+Choose **Share from this Mac** on the Mac with your keyboard and mouse. Enable TideDesk Keyboard Share under **System Settings → Privacy & Security → Device Control and Data Access** (**Accessibility** on older Macs). Choose **Pair a computer** and search for the Mac in the Windows receiver. Compare all three groups of the code on both screens and approve the selected input devices.
 
 In **Computer settings**, select a paired PC, choose Keyboard, Mouse, or both, then save a **Control+Option+number** shortcut. The same shortcut switches back. **F12** returns control to the Mac even in mouse-only mode. **Forget** deletes the saved preferences and disconnects that computer. Choose **Receive on this Mac** to use the Mac as a receiver instead.
 
@@ -110,7 +110,7 @@ The host shows median and 95th-percentile acknowledgement times in milliseconds 
 3. On the sender, choose **Use an invitation**, paste it, and select **Type on the other computer**. The receiving computer sends input to its focused application.
 4. Press **F12** or leave the sending window to return to local typing. Select **Type on the other computer** to resume.
 
-These are unsigned preview builds. The Ubuntu 24.04 x64 package has been tested on X11. Physical two-computer Windows typing, Wayland desktop input, and macOS installation and Accessibility permissions still need verification.
+These are unsigned preview builds. The Ubuntu 24.04 x64 package has been tested on X11. Physical two-computer Windows typing, Wayland desktop input, and macOS installation and the Device Control and Data Access (Accessibility) permission still need verification.
 
 Need to see the remote screen as well? [TideDesk remote access](https://tidedesk.app/) supports screen sharing and remote control.
 
