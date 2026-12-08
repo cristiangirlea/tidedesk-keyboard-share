@@ -5,8 +5,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- A Windows host says when it cannot wait for a saved guest to reconnect, for example because other programs hold every Keyboard Share port. Its window names each such guest, and the tray tooltip starts with "A saved guest cannot reconnect" until the guest can connect again.
+
 ### Changed
 
+- The Mac app names the permission it needs as Device Control and Data Access (Accessibility on older Macs).
 - The Microsoft Store package works after sign-in only: it has no sign-in service, driver installer or administrator prompt, and when you sign in it starts the host in the notification area if a paired computer reconnects to it on its own. The sign-in screen needs the full installer from the website, not published yet.
 - Windows builds carry their own C runtime, so the installers need no separate Visual C++ runtime.
 - Without the sign-in service, Settings says sign-in access needs the installer from the website.
@@ -15,6 +20,9 @@ All notable changes to this project are documented in this file. The format foll
 
 - A Windows host sends right Shift as right Shift, and guests also read the code earlier hosts sent. On an Ubuntu guest, right Shift with a key typed the key alone.
 - On Ubuntu, Keyboard Share starts at sign-in while login-screen access is on, so its panel icon is there after a restart. A computer that lost the icon gets it back after Keyboard Share is started once.
+- A left click from the host no longer sometimes acts as a right click on a Mac guest, and a released Shift no longer carries into the next typed letter.
+- A Mac guest that lacks the input permission, for example after an update, keeps trying to reconnect and says which permission to allow, instead of stopping at Disconnected. Once the permission is allowed it connects without a restart.
+- A Mac guest whose saved host cannot be read says so before it asks to pair again.
 
 ## [0.3.12-preview.1] - 2026-12-05
 
