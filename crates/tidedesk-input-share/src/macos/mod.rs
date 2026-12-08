@@ -18,6 +18,7 @@ pub fn scan_code(key: u16) -> Option<u16> {
 use super::{Input, Output};
 use anyhow::{Result, anyhow, ensure};
 use core_graphics::{
+    display::CGDisplay,
     event::{
         CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
         ScrollEventUnit,
@@ -100,6 +101,33 @@ impl MacOutput {
             .map_err(|()| anyhow!("Cursor position unavailable"))
     }
 }
+
+/// A display as (left, top, width, height) in global points.
+type Rect = (f64, f64, f64, f64);
+
+fn displays() -> Vec<Rect> {
+    CGDisplay::active_displays()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| {
+            let b = CGDisplay::new(id).bounds();
+            (b.origin.x, b.origin.y, b.size.width, b.size.height)
+        })
+        .collect()
+}
+
+/// macOS stops the cursor at an edge but keeps the overshoot in its location,
+/// so moving back would first have to unwind it: stay on the nearest display.
+fn on_screen((x, y): (f64, f64), displays: &[Rect]) -> (f64, f64) {
+    displays
+        .iter()
+        .map(|&(left, top, w, h)| {
+            let p = (x.clamp(left, left + w - 1.0), y.clamp(top, top + h - 1.0));
+            ((p.0 - x).powi(2) + (p.1 - y).powi(2), p)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or((x, y), |(_, p)| p)
+}
 impl Output for MacOutput {
     fn apply(&mut self, input: Input) -> Result<()> {
         if let Some(event) = self.event(input)? {
@@ -153,8 +181,8 @@ impl MacOutput {
                     (MouseMoved, CGMouseButton::Left)
                 };
                 let mut pos = self.cursor()?;
-                pos.x += f64::from(x);
-                pos.y += f64::from(y);
+                (pos.x, pos.y) =
+                    on_screen((pos.x + f64::from(x), pos.y + f64::from(y)), &displays());
                 CGEvent::new_mouse_event(self.source.clone(), kind, pos, button).inspect(|event| {
                     event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, i64::from(x));
                     event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, i64::from(y));
@@ -197,6 +225,35 @@ mod tests {
         };
         assert_eq!(keys::keycode(scan), Some(0x3C));
         assert_eq!(scan_code(0x3C), Some(0x36));
+    }
+
+    // A 1920x1080 main display with a shorter 1280x800 one to its right.
+    const SCREENS: [Rect; 2] = [(0.0, 0.0, 1920.0, 1080.0), (1920.0, 0.0, 1280.0, 800.0)];
+
+    #[test]
+    fn moves_past_an_edge_stop_at_it() {
+        assert_eq!(on_screen((7325.5, 720.0), &SCREENS[..1]), (1919.0, 720.0));
+        assert_eq!(on_screen((-40.0, -3.0), &SCREENS), (0.0, 0.0));
+        assert_eq!(on_screen((500.0, 1500.0), &SCREENS), (500.0, 1079.0));
+    }
+
+    #[test]
+    fn moves_onto_another_display_are_kept() {
+        assert_eq!(on_screen((2000.5, 400.0), &SCREENS), (2000.5, 400.0));
+        assert_eq!(on_screen((1000.0, 500.0), &SCREENS), (1000.0, 500.0));
+    }
+
+    #[test]
+    fn a_point_beside_both_displays_goes_to_the_nearer_one() {
+        // Below the shorter display, next to the main one.
+        assert_eq!(on_screen((1950.0, 1000.0), &SCREENS), (1919.0, 1000.0));
+        // Past the right display's edge.
+        assert_eq!(on_screen((3500.0, 100.0), &SCREENS), (3199.0, 100.0));
+    }
+
+    #[test]
+    fn no_display_list_leaves_the_point() {
+        assert_eq!(on_screen((-5.0, 9.0), &[]), (-5.0, 9.0));
     }
 
     const STALE_CONTROL: u64 = 0x0004_0101;
